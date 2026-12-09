@@ -753,7 +753,7 @@ work is bounded by the number of your processes and their open descriptors.
 - **[Packaging & Distribution Guide](docs/PACKAGING.md)** - AppImage, `.deb`, AppStream metadata, and Flatpak sandbox comparison.
 - **[Development & Testing Guide](docs/DEVELOPMENT.md)** - Automated test matrix, `xvfb-run` CI pipeline, and code guidelines.
 - **[Changelog](CHANGELOG.md)** - Version history.
-- **[Contributing Guide](CONTRIBUTING.md)** & **[Security Policy](SECURITY.md)**
+- **[Contributing Guide](CONTRIBUTING.md)** & **[Security Policy](SECURITY.md)** & **[Code of Conduct](CODE_OF_CONDUCT.md)**
 - **[Interactive Website](https://ahmedbakr78.github.io/port-killer/)**
 
 ---
