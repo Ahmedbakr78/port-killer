@@ -906,7 +906,9 @@ class PortScanner:
         proc_name = exe_base or comm
         if proc_name.lower() in GENERIC_EXECUTABLES and len(cmdline) >= 2:
             for arg in cmdline[1:]:
-                if not arg.startswith("-") and ("/" in arg or arg.endswith((".py", ".js", ".sh", ".mjs"))):
+                if arg.startswith("-") or ":" in arg:
+                    continue
+                if arg.endswith((".py", ".js", ".sh", ".mjs")):
                     proc_name = os.path.basename(arg)
                     break
 
