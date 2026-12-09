@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.ahmedbakr78.PortKiller</id>
+  <name>Linux Port Killer</name>
+  <summary>Fast GUI port manager and safe process killer with White/Dark themes</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <developer id="io.github.ahmedbakr78">
+    <name>Ahmedbakr78</name>
+  </developer>
+  <description>
+    <p>
+      Linux Port Killer is a fast, lightweight GUI application for Wayland and X11 Linux desktops
+      that reads /proc/net socket tables directly, maps every listening TCP/UDP port to its owning
+      process, and always asks for confirmation before terminating anything.
+    </p>
+    <ul>
+      <li>Ports (grouped endpoints), Apps (grouped by process), and All Sockets views</li>
+      <li>White (Light) Mode, Obsidian Dark Mode, and System theme switching</li>
+      <li>Checkbox multi-selector with live search, TCP/UDP/IPv6/Established quick filters</li>
+      <li>Kill by port, Kill Process Tree, Pause/Resume, Renice, Inspector, and CSV/JSON export</li>
+      <li>Critical desktop session, ancestor, and SSH port warnings with 1.3s Force Kill recovery</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.ahmedbakr78.PortKiller.desktop</launchable>
+  <url type="homepage">https://ahmedbakr78.github.io/port-killer/</url>
+  <url type="vcs-browser">https://github.com/Ahmedbakr78/port-killer</url>
+  <releases>
+    <release version="1.0.0" date="2026-12-09">
+      <description>
+        <p>Initial release with pure /proc socket sampling, port-to-process mapping, three views, checkbox multi-selector, kill tree, pause/resume, renice, inspector, CSV/JSON export, Zenity fallback, and AppImage/DEB packaging.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1" />
+</component>

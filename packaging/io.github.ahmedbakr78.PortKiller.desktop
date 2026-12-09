@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Linux Port Killer
+GenericName=GUI Port Manager and Process Killer
+Comment=Inspect listening ports, find their processes, and safely kill them with confirmation
+Exec=port-killer
+Icon=io.github.ahmedbakr78.PortKiller
+Terminal=false
+Categories=System;Monitor;Network;
+Keywords=port;kill;socket;process;network;tcp;udp;pid;listen;
+StartupNotify=true

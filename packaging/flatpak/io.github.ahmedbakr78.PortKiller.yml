@@ -1,0 +1,27 @@
+# Reference Flatpak manifest for Linux Port Killer.
+# Note: Because Flatpak isolates /proc inside a PID namespace, AppImage or .deb is
+# recommended for native host-wide port inspection and termination without
+# flatpak-spawn --host bridging.
+app-id: io.github.ahmedbakr78.PortKiller
+runtime: org.gnome.Platform
+runtime-version: '49'
+sdk: org.gnome.Sdk
+command: port-killer
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --talk-name=org.freedesktop.Flatpak
+  - --filesystem=host:ro
+modules:
+  - name: linux-port-killer
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 port-killer.sh /app/bin/port-killer
+      - install -Dm644 packaging/io.github.ahmedbakr78.PortKiller.desktop /app/share/applications/io.github.ahmedbakr78.PortKiller.desktop
+      - install -Dm644 packaging/io.github.ahmedbakr78.PortKiller.metainfo.xml /app/share/metainfo/io.github.ahmedbakr78.PortKiller.metainfo.xml
+      - install -Dm644 packaging/io.github.ahmedbakr78.PortKiller.png /app/share/icons/hicolor/512x512/apps/io.github.ahmedbakr78.PortKiller.png
+    sources:
+      - type: dir
+        path: ../..
