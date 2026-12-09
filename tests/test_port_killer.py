@@ -88,17 +88,20 @@ class ShellAndCliTests(unittest.TestCase):
         self.assertIn("--uninstall", res.stdout)
         self.assertIn("--theme=MODE", res.stdout)
         self.assertIn("--port=PORT", res.stdout)
+        self.assertIn("--list", res.stdout)
+        self.assertIn("--json", res.stdout)
+        self.assertIn("--kill-port=PORT", res.stdout)
 
         ver = subprocess.run([str(MAIN_SCRIPT), "--version"], capture_output=True, text=True)
         self.assertEqual(ver.returncode, 0, ver.stderr)
-        self.assertIn("1.0.0", ver.stdout)
+        self.assertIn("1.1.0", ver.stdout)
 
         inst = subprocess.run([str(INSTALL_SCRIPT), "--help"], capture_output=True, text=True)
         self.assertEqual(inst.returncode, 0, inst.stderr)
         self.assertIn("Usage:", inst.stdout)
 
     def test_cli_rejects_invalid_arguments(self):
-        for args in (["--port=notaport"], ["--theme=neon"], ["--bogus"]):
+        for args in (["--port=notaport"], ["--kill-port=notaport"], ["--theme=neon"], ["--bogus"]):
             res = subprocess.run([str(MAIN_SCRIPT)] + args, capture_output=True, text=True)
             self.assertEqual(res.returncode, 2, f"{args}: {res.stdout}{res.stderr}")
 
@@ -156,6 +159,60 @@ class ShellAndCliTests(unittest.TestCase):
             self.assertFalse(bin_path.exists())
             self.assertFalse(desktop_path.exists())
             self.assertFalse(icon_path.exists())
+
+    def test_headless_cli_list_json_and_kill(self):
+        listener_code = (
+            "import socket, time\n"
+            "s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
+            "s.bind(('127.0.0.1', 0)); s.listen(5)\n"
+            "print(s.getsockname()[1], flush=True)\n"
+            "time.sleep(60)\n"
+        )
+        listener = subprocess.Popen([sys.executable, "-c", listener_code], stdout=subprocess.PIPE, text=True)
+        try:
+            port = listener.stdout.readline().strip()
+
+            res = subprocess.run(
+                [str(MAIN_SCRIPT), "--list", f"--port={port}"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn(port, res.stdout)
+
+            resj = subprocess.run(
+                [str(MAIN_SCRIPT), "--json", f"--port={port}"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(resj.returncode, 0, resj.stderr)
+            data = json.loads(resj.stdout)
+            self.assertTrue(any(str(item["port"]) == port for item in data))
+
+            resq = subprocess.run(
+                [str(MAIN_SCRIPT), "--list", "--query=port:>1", "--tcp"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(resq.returncode, 0, resq.stderr)
+
+            refused = subprocess.run(
+                [str(MAIN_SCRIPT), f"--kill-port={port}"],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL,
+            )
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("--yes", refused.stderr)
+
+            resk = subprocess.run(
+                [str(MAIN_SCRIPT), f"--kill-port={port}", "--yes", "--force"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(resk.returncode, 0, resk.stderr + resk.stdout)
+            listener.wait(timeout=5)
+            self.assertIsNotNone(listener.poll())
+        finally:
+            if listener.poll() is None:
+                listener.kill()
+                listener.wait()
+            if listener.stdout is not None:
+                listener.stdout.close()
 
     def test_packaging_metadata(self):
         import xml.etree.ElementTree as ET
@@ -272,11 +329,9 @@ class PureLogicTests(unittest.TestCase):
         )
         self.assertIsNone(parse("0::/user.slice/user-1000.slice/user@1000.service/init.scope"))
 
-    def test_build_port_rows_synthetic(self):
+    def _sample_data(self):
         SocketInfo = self.mod["SocketInfo"]
         ProcessInfo = self.mod["ProcessInfo"]
-        build = self.mod["build_port_rows"]
-        service_name = self.mod["service_name"]
 
         proc = ProcessInfo(
             pid=101, ppid=1, pgrp=101, state="S", cpu=2.0, rss_kb=2048, threads=4,
@@ -302,6 +357,12 @@ class PureLogicTests(unittest.TestCase):
             state_label="ESTABLISHED", uid=1000, user="tester", inode=333,
             is_listening=False, pids=(101,),
         )
+        return procs, s1, s2, s3
+
+    def test_build_port_rows_synthetic(self):
+        build = self.mod["build_port_rows"]
+        service_name = self.mod["service_name"]
+        procs, s1, s2, s3 = self._sample_data()
 
         ports = build([s1, s2, s3], procs, "ports")
         self.assertEqual(len(ports), 2)
@@ -329,6 +390,90 @@ class PureLogicTests(unittest.TestCase):
         self.assertEqual(len(keys), 3)
         established = next(r for r in all_rows if r.socket_state == "ESTABLISHED")
         self.assertEqual(established.port, 50000)
+
+    def test_advanced_query_and_quick_filters(self):
+        procs, s1, s2, s3 = self._sample_data()
+        rows = self.mod["build_port_rows"]([s1, s2, s3], procs, "ports")
+        row = next(r for r in rows if r.port == 8080)
+        udp_row = next(r for r in rows if r.port == 5353)
+
+        match = self.mod["match_query"]
+        matches = self.mod["row_matches_filters"]
+
+        self.assertTrue(match(row, "port:8080"))
+        self.assertTrue(match(row, "port:8000-9000"))
+        self.assertTrue(match(row, "port:>=8080"))
+        self.assertFalse(match(row, "port:<1024"))
+        self.assertTrue(match(row, "pid:101"))
+        self.assertFalse(match(row, "pid:999"))
+        self.assertTrue(match(row, "user:tester"))
+        self.assertTrue(match(row, "proto:tcp"))
+        self.assertTrue(match(row, "state:listen"))
+        self.assertTrue(match(row, "cmd:http.server"))
+        self.assertTrue(match(row, "mem:>1M"))
+        self.assertFalse(match(row, "mem:>4M"))
+        self.assertTrue(match(row, "cpu:>1"))
+        self.assertTrue(match(row, "port:8080 user:tester"))
+        self.assertFalse(match(row, "port:8080 user:nobody"))
+
+        self.assertTrue(matches(row, "", "tcp"))
+        self.assertFalse(matches(row, "", "udp"))
+        self.assertTrue(matches(row, "port:8080", "mine"))
+        self.assertFalse(matches(udp_row, "", "mine"))
+        self.assertTrue(matches(udp_row, "", "udp"))
+        self.assertTrue(matches(udp_row, "port:5353", "ipv6"))
+
+    def test_probe_tcp_port(self):
+        listener_code = (
+            "import socket, time\n"
+            "s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
+            "s.bind(('127.0.0.1', 0)); s.listen(5)\n"
+            "print(s.getsockname()[1], flush=True)\n"
+            "time.sleep(30)\n"
+        )
+        child = subprocess.Popen([sys.executable, "-c", listener_code], stdout=subprocess.PIPE, text=True)
+        try:
+            port = int(child.stdout.readline().strip())
+            ok, elapsed, err = self.mod["probe_tcp_port"]("127.0.0.1", port)
+            self.assertTrue(ok)
+            self.assertEqual(err, "")
+            self.assertGreaterEqual(elapsed, 0.0)
+
+            tmp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            tmp.bind(("127.0.0.1", 0))
+            closed_port = tmp.getsockname()[1]
+            tmp.close()
+            ok2, _elapsed2, err2 = self.mod["probe_tcp_port"]("127.0.0.1", closed_port, timeout=0.2)
+            self.assertFalse(ok2)
+            self.assertNotEqual(err2, "")
+        finally:
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+            if child.stdout is not None:
+                child.stdout.close()
+
+    def test_export_serializers(self):
+        procs, s1, s2, _s3 = self._sample_data()
+        rows = self.mod["build_port_rows"]([s1, s2], procs, "ports")
+
+        payload = self.mod["rows_to_json_payload"](rows)
+        self.assertEqual(len(payload), 2)
+        self.assertIn("port", payload[0])
+        self.assertIn("pids", payload[0])
+        json.dumps(payload)
+
+        matrix = self.mod["rows_to_csv_matrix"](rows)
+        self.assertEqual(matrix[0][0], "Port")
+        self.assertEqual(len(matrix), 3)
+
+        markdown = self.mod["rows_to_markdown"](rows)
+        lines = [line for line in markdown.splitlines() if line.strip()]
+        self.assertTrue(lines[0].startswith("| Port |"))
+        self.assertEqual(len(lines), 4)
 
     def _make_proc(self, pid: int, ppid: int):
         ProcessInfo = self.mod["ProcessInfo"]
@@ -542,7 +687,7 @@ class GuiTests(unittest.TestCase):
 
                 # Signal delivery and liveness detection.
                 targets = [win.rows_by_key[k1], win.rows_by_key[k2]]
-                sent, errs = win._send_signal_to_pids(
+                sent, errs = self.mod["send_signal_to_pids"](
                     [(r.main_pid, r.name) for r in targets],
                     signal.SIGTERM,
                 )
@@ -550,8 +695,8 @@ class GuiTests(unittest.TestCase):
                 self.assertEqual(errs, [])
                 p1.wait(timeout=3)
                 p2.wait(timeout=3)
-                self.assertFalse(win._is_pid_alive(p1.pid))
-                self.assertFalse(win._is_pid_alive(p2.pid))
+                self.assertFalse(self.mod["is_pid_alive"](p1.pid))
+                self.assertFalse(self.mod["is_pid_alive"](p2.pid))
             finally:
                 if win is not None:
                     win.destroy()

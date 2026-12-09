@@ -39,7 +39,9 @@ The suite has three layers:
    `# ======== GTK UI ========` marker, so it runs without GTK. Covers address
    decoding, state helpers, `/proc/net` line parsing, live socket tables,
    service lookup, cgroup parsing, row builders, descendant collection, settings
-   persistence, and end-to-end mapping of a real child listener to its PID.
+   persistence, advanced query matching with quick filters, TCP port probing,
+   CSV/JSON/Markdown serializers, and end-to-end mapping of a real child
+   listener to its PID.
 3. **GuiTests** - requires GTK 3 and a display; skipped otherwise. Validates
    CSS parsing and drives the window: theme switches, checkbox selection,
    pause/resume, quick filters, view switching, search, CSV/JSON export,
@@ -76,5 +78,9 @@ xvfb-run -a python3 -m unittest discover -s tests -v
 - **New column**: append a type to the `Gtk.TreeStore`, a constant, a renderer
   column, and a value in `_format_row_tuple()` (order must match).
 - **New filter chip**: add an entry to the quick-filter loop and a predicate in
-  `_row_matches_filter()`.
+  `row_matches_filters()`.
+- **New query field**: add it to `QUERY_FIELDS`, handle it in
+  `_match_query_token()`, and extend `_row_haystack()` if it is text-based.
+- **New CLI mode**: add a wrapper flag that exports `PORT_KILLER_CLI`, then
+  branch in `cli_main()`.
 - **New protocol table**: extend `PROC_NET_SOURCES` and `socket_state_label()`.

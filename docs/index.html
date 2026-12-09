@@ -335,12 +335,13 @@
   <div class="wrap nav-inner">
     <a class="brand" href="#top">
       <img src="assets/logo.png" alt="Linux Port Killer logo">
-      Linux Port Killer <small>v1.0.0</small>
+      Linux Port Killer <small>v1.1.0</small>
     </a>
     <nav class="links" id="navLinks">
       <a href="#features">Features</a>
       <a href="#views">Views</a>
       <a href="#how">How it works</a>
+      <a href="#cli">CLI</a>
       <a href="#safety">Safety</a>
       <a href="#install">Install</a>
       <a href="#shortcuts">Shortcuts</a>
@@ -361,7 +362,7 @@
 <section class="hero">
   <div class="wrap hero-grid">
     <div>
-      <span class="version-pill"><b>New</b> v1.0.0 - first public release</span>
+      <span class="version-pill"><b>New</b> v1.1.0 - power release</span>
       <h1>Find the process behind any port.<br><span class="grad">Kill it safely.</span></h1>
       <p class="lead">
         Linux Port Killer is a fast, zero-dependency GTK 3 desktop app that reads
@@ -508,6 +509,36 @@
         <p>On minimal systems without python3-gi, the same script opens a zenity checklist backed by ss or netstat, preserving confirmation and two-stage kill.</p>
         <span class="tag">One script, every desktop</span>
       </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 16 16"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg></div>
+        <h3>Advanced query syntax</h3>
+        <p>Search with field filters: <code>port:3000-4000 proto:tcp</code>, <code>user:ahmed</code>, <code>mem:&gt;100M</code>, <code>state:LISTEN</code>, <code>cmd:node</code> - all combined with AND.</p>
+        <span class="tag">12 query fields</span>
+      </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 16 16"><path d="M0 2.75C0 1.784.784 1 1.75 1h12.5c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 14.25 15H1.75A1.75 1.75 0 0 1 0 13.25V2.75Zm1.75-.25a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25H1.75Z"/><path d="M3.25 4.5h9.5a.75.75 0 0 1 0 1.5h-9.5a.75.75 0 0 1 0-1.5ZM3.25 8h9.5a.75.75 0 0 1 0 1.5h-9.5A.75.75 0 0 1 3.25 8ZM3.25 11.5h5.5a.75.75 0 0 1 0 1.5h-5.5a.75.75 0 0 1 0-1.5Z"/></svg></div>
+        <h3>Headless CLI modes</h3>
+        <p><code>--list</code> prints a table, <code>--json</code> prints the export schema, and <code>--kill-port=PORT --yes</code> terminates a listener from any script - no display required.</p>
+        <span class="tag">Scripts, CI, remote shells</span>
+      </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 16 16"><path d="M8 0a8 8 0 1 0 0 16A8 8 0 0 0 8 0Zm3.28 5.78-4 5.5a.75.75 0 0 1-1.14.1L3.97 9.22a.75.75 0 1 1 1.06-1.06l1.6 1.6 3.5-4.82a.75.75 0 1 1 1.2.9Z"/></svg></div>
+        <h3>TCP connection tester</h3>
+        <p>Probe the selected TCP port with a short timeout and see either the handshake latency in milliseconds or the exact refusal reason.</p>
+        <span class="tag">Inspector + context menu</span>
+      </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 16 16"><path d="M1.75 1h8.5c.966 0 1.75.784 1.75 1.75v5.5A1.75 1.75 0 0 1 10.25 10h-8.5A1.75 1.75 0 0 1 0 8.25v-5.5C0 1.784.784 1 1.75 1ZM1.5 2.75v5.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-5.5a.25.25 0 0 0-.25-.25h-8.5a.25.25 0 0 0-.25.25Z"/><path d="M13.5 5.5a.75.75 0 0 1 .75.75v6.5a2.25 2.25 0 0 1-2.25 2.25h-6.5a.75.75 0 0 1 0-1.5H12a.75.75 0 0 0 .75-.75v-6.5a.75.75 0 0 1 .75-.75Z"/></svg></div>
+        <h3>New-port badges</h3>
+        <p>Anything that appeared since the last refresh is flagged <b>[new]</b>, so a port that just opened - or a dev server that restarted - is impossible to miss.</p>
+        <span class="tag">Live change tracking</span>
+      </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 16 16"><path d="M11.75 2.5a.75.75 0 0 0-1.06 1.06l2.22 2.22H5.75a3.75 3.75 0 1 0 0 7.5H8a.75.75 0 0 0 0-1.5H5.75a2.25 2.25 0 1 1 0-4.5h7.16l-2.22 2.22a.75.75 0 1 0 1.06 1.06l3.5-3.5a.75.75 0 0 0 0-1.06l-3.5-3.5Z"/></svg></div>
+        <h3>New actions, more formats</h3>
+        <p>Kill All Visible Ports, Markdown export, a Mine quick filter, Copy Endpoint, Copy as JSON, peer endpoint details, and shared confirmation flows.</p>
+        <span class="tag">v1.1.0 additions</span>
+      </div>
     </div>
   </div>
 </section>
@@ -591,6 +622,31 @@
   </div>
 </section>
 
+<!-- ======================= CLI ======================= -->
+<section id="cli">
+  <div class="wrap">
+    <span class="eyebrow">Power mode</span>
+    <h2>The same engine, headless.</h2>
+    <p class="section-sub">Script it, pipe it, or drop it into CI - no display required. The CLI shares the exact /proc parser and advanced query engine as the GUI.</p>
+    <div class="code" style="margin-top:32px">
+      <button class="copy">Copy</button><span class="c"># Human-readable table</span>
+./port-killer.sh --list --tcp --port=8080
+
+<span class="c"># Machine-readable snapshot (same schema as the GUI export)</span>
+./port-killer.sh --json --all &gt; ports.json
+
+<span class="c"># Advanced query syntax</span>
+./port-killer.sh --list --query='port:3000-4000 proto:tcp'
+
+<span class="c"># Kill a port from a script - SIGTERM, no prompt, report survivors</span>
+./port-killer.sh --kill-port=5173 --yes
+
+<span class="c"># Immediate SIGKILL</span>
+./port-killer.sh --kill-port=5173 --yes --force</div>
+    <p class="install-note">Exit codes: 0 success, 1 failure or refused (including a missing --yes on a non-interactive shell), 2 invalid arguments.</p>
+  </div>
+</section>
+
 <!-- ======================= SAFETY ======================= -->
 <section id="safety">
   <div class="wrap">
@@ -643,15 +699,15 @@
 
     <div class="tab-panel active" id="tab-appimage">
       <div class="code"><button class="copy">Copy</button><span class="c"># Universal - any x86_64 distribution</span>
-chmod +x Linux_Port_Killer-1.0.0-x86_64.AppImage
-./Linux_Port_Killer-1.0.0-x86_64.AppImage            <span class="c"># run directly</span>
-./Linux_Port_Killer-1.0.0-x86_64.AppImage <span class="b">--install</span>  <span class="c"># add to App Menu</span></div>
+chmod +x Linux_Port_Killer-1.1.0-x86_64.AppImage
+./Linux_Port_Killer-1.1.0-x86_64.AppImage            <span class="c"># run directly</span>
+./Linux_Port_Killer-1.1.0-x86_64.AppImage <span class="b">--install</span>  <span class="c"># add to App Menu</span></div>
       <p class="install-note">Grab the AppImage from the Releases page. It is a single portable file with zero system changes unless you ask for them.</p>
     </div>
 
     <div class="tab-panel" id="tab-deb">
       <div class="code"><button class="copy">Copy</button><span class="c"># Debian, Ubuntu, Zorin OS and derivatives</span>
-sudo apt install ./linux-port-killer_1.0.0_all.deb</div>
+sudo apt install ./linux-port-killer_1.1.0_all.deb</div>
       <p class="install-note">Installs /usr/bin/port-killer, the desktop launcher, AppStream metadata, and 48-512px icons.</p>
     </div>
 
@@ -791,6 +847,10 @@ chmod +x port-killer.sh install.sh
         <summary>Does it work over SSH or in a container?</summary>
         <p>The GUI needs a graphical display (Wayland or X11). Inside containers you only see the container's PID namespace. The Zenity fallback covers minimal desktops.</p>
       </details>
+      <details>
+        <summary>Can I use it from scripts without a GUI?</summary>
+        <p>Yes. <code>--list</code>, <code>--json</code>, and <code>--kill-port=PORT --yes</code> run headless with the same parser and safety checks. See the CLI section above or <code>docs/USAGE.md</code>.</p>
+      </details>
     </div>
   </div>
 </section>
@@ -835,7 +895,7 @@ chmod +x port-killer.sh install.sh
       </div>
     </div>
     <div class="foot-bottom">
-      <span>Linux Port Killer v1.0.0 - Licensed AGPL-3.0. Built for Wayland and X11 desktops.</span>
+      <span>Linux Port Killer v1.1.0 - Licensed AGPL-3.0. Built for Wayland and X11 desktops.</span>
       <span>Pure /proc telemetry. No analytics. No network calls.</span>
     </div>
   </div>

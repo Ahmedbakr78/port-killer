@@ -2,7 +2,7 @@
 
 [![Linux Port Killer Banner](docs/assets/banner.svg)](docs/assets/banner.svg)
 
-# Linux Port Killer v1.0.0
+# Linux Port Killer v1.1.0
 
 **Fast, installable, zero-dependency Linux GUI Port Manager & Safe Process Killer - built with pure `/proc` socket telemetry, native GTK 3 icon buttons, White & Obsidian Dark themes, Ports / Apps / All views, checkbox multi-selector, Pause/Resume, Renice, Kill Process Tree, Port Inspector, CSV/JSON export, mandatory confirmation, and universal AppImage & DEB packages.**
 
@@ -34,9 +34,12 @@
 - [Diagram 9: Worked Example - Resolving Port 5173](#diagram-9-worked-example---resolving-port-5173)
 - [Diagram 10: Zenity Fallback Architecture](#diagram-10-zenity-fallback-architecture)
 - [Diagram 11: Settings & Export Data Flow](#diagram-11-settings--export-data-flow)
+- [Diagram 12: Advanced Query Parsing & Row Matching](#diagram-12-advanced-query-parsing--row-matching)
 - [Socket States, Signals & Priority Reference](#socket-states-signals--priority-reference)
 - [Common Development Ports Reference](#common-development-ports-reference)
 - [CLI Options, Keyboard Shortcuts & Context Menu](#cli-options-keyboard-shortcuts--context-menu)
+- [Advanced Search Syntax](#advanced-search-syntax)
+- [Headless CLI Mode](#headless-cli-mode)
 - [Configuration & Snapshot Export Schemas](#configuration--snapshot-export-schemas)
 - [Environment Variables & Exit Codes](#environment-variables--exit-codes)
 - [Safety Guarantees & Protected Processes](#safety-guarantees--protected-processes)
@@ -131,6 +134,14 @@ All capabilities below are **100% free, unlimited, offline, and included out of 
 23. **Toggleable Port Inspector (`Ctrl+I`)**: Collapsible bottom card showing protocol, endpoint, service, socket state, inode count, user, `PPID`, `PGID`, process state, threads, nice, uptime, executable, command, and cgroup scope with **Copy Port**, **Copy PID**, **Copy Cmd**, and **Open Folder** (`xdg-open`).
 24. **CSV & JSON Snapshot Export**: Export all currently visible ports to `.csv` or `.json` via a native save dialog.
 25. **Desktop Notifications, Tray Mode & Zenity Fallback**: `libnotify` (`Notify 0.7`) status notifications, optional `--tray` indicator (`AyatanaAppIndicator3`), and automatic `zenity --list --checklist` fallback (`--zenity`) backed by `ss`/`netstat`.
+26. **Advanced Query Syntax**: Search with field filters - `port:8080`, `port:3000-4000`, `port:>1024`, `pid:123`, `user:ahmed`, `proto:tcp`, `state:LISTEN`, `svc:http`, `addr:127.0.0.1`, `cmd:node`, `mem:>100M`, `cpu:>5` - all combined with AND.
+27. **Headless CLI Modes**: `--list` prints an aligned table, `--json` prints the export schema, and `--kill-port=PORT` terminates the listener with `--force` (SIGKILL) and `--yes` options - usable from scripts and CI without a display.
+28. **TCP Connection Tester**: The context menu and inspector can probe a TCP port with a short timeout and report success latency in milliseconds or the refusal reason.
+29. **New-Port Badges**: Rows that appeared since the previous refresh are marked `[new]` so a freshly opened port is immediately visible.
+30. **Kill All Visible Ports**: Batch-terminate every killable row under the current filter through the same confirmation flow.
+31. **Markdown Export**: Snapshot the visible table as a Markdown table in addition to CSV and JSON.
+32. **Mine Quick Filter**: One click restricts the table to ports owned by your own processes.
+33. **Peer Endpoint Details**: Established sockets show their remote peer in the tooltip, inspector, JSON export, and Copy Endpoint action, with Copy as JSON available from the context menu.
 
 ---
 
@@ -138,22 +149,22 @@ All capabilities below are **100% free, unlimited, offline, and included out of 
 
 ### 1. Native `.deb` Package (Zorin OS / Ubuntu / Debian - System Install)
 
-Download `linux-port-killer_1.0.0_all.deb` from [Releases](https://github.com/Ahmedbakr78/port-killer/releases) and double-click it, or install from terminal:
+Download `linux-port-killer_1.1.0_all.deb` from [Releases](https://github.com/Ahmedbakr78/port-killer/releases) and double-click it, or install from terminal:
 
 ```bash
-sudo apt install ./linux-port-killer_1.0.0_all.deb
+sudo apt install ./linux-port-killer_1.1.0_all.deb
 ```
 
 Installs `/usr/bin/port-killer`, the desktop launcher, AppStream metadata, and `48x48`-`512x512` rounded PNG icons.
 
 ### 2. Universal AppImage (Any x86_64 Linux Distribution)
 
-Download `Linux_Port_Killer-1.0.0-x86_64.AppImage` from [Releases](https://github.com/Ahmedbakr78/port-killer/releases):
+Download `Linux_Port_Killer-1.1.0-x86_64.AppImage` from [Releases](https://github.com/Ahmedbakr78/port-killer/releases):
 
 ```bash
-chmod +x Linux_Port_Killer-1.0.0-x86_64.AppImage
-./Linux_Port_Killer-1.0.0-x86_64.AppImage             # run directly
-./Linux_Port_Killer-1.0.0-x86_64.AppImage --install   # install to ~/.local/bin & App Menu
+chmod +x Linux_Port_Killer-1.1.0-x86_64.AppImage
+./Linux_Port_Killer-1.1.0-x86_64.AppImage             # run directly
+./Linux_Port_Killer-1.1.0-x86_64.AppImage --install   # install to ~/.local/bin & App Menu
 ```
 
 ### 3. Built-In GUI Install Button
@@ -174,8 +185,8 @@ chmod +x port-killer.sh install.sh
 
 | Package Format | Host `/proc` & Signaling | Integration & Portability | Verdict |
 | --- | --- | --- | --- |
-| **AppImage** (`Linux_Port_Killer-1.0.0-x86_64.AppImage`) | **Full native host access** (no PID sandbox) | ~1 MB single portable executable, runs on any distro, supports `--install` | **Best Universal Format** |
-| **Debian `.deb`** (`linux-port-killer_1.0.0_all.deb`) | **Full native host access** | Native package (`apt`, `/usr/bin/port-killer`, multi-size icons) | **Best for Ubuntu / Zorin / Debian** |
+| **AppImage** (`Linux_Port_Killer-1.1.0-x86_64.AppImage`) | **Full native host access** (no PID sandbox) | ~1 MB single portable executable, runs on any distro, supports `--install` | **Best Universal Format** |
+| **Debian `.deb`** (`linux-port-killer_1.1.0_all.deb`) | **Full native host access** | Native package (`apt`, `/usr/bin/port-killer`, multi-size icons) | **Best for Ubuntu / Zorin / Debian** |
 | **Flatpak** (`packaging/flatpak/io.github.ahmedbakr78.PortKiller.yml`) | Restricted by Bubblewrap PID namespace | Sandboxed; requires `flatpak-spawn --host` workarounds to view host ports | Reference manifest included |
 
 See [docs/PACKAGING.md](docs/PACKAGING.md) for complete build instructions and package layouts.
@@ -195,7 +206,7 @@ flowchart TB
     ModeCheck -- "No" --> Zenity["run_zenity_fallback() (ss/netstat -> zenity --list --checklist)"]
     ModeCheck -- "Yes" --> App["PortKillerWindow (GTK 3)"]
 
-    subgraph Core ["Linux Port Killer v1.0.0 Core"]
+    subgraph Core ["Linux Port Killer v1.1.0 Core"]
         Sampler["PortScanner (/proc/net/*, /proc/<pid>/fd inode map, /proc/stat + cache)"]
         Theme["Theme Engine (White / Dark / Auto CSS + settings.json)"]
         Spark["CpuSparkline (Cairo 36-point area graph)"]
@@ -457,6 +468,30 @@ flowchart LR
 
 ---
 
+## Diagram 12: Advanced Query Parsing & Row Matching
+
+```
+flowchart LR
+    Query["Search text: 'port:>1024 proto:tcp user:ahmed'"] --> Tokenize["parse_query_tokens(): split on whitespace"]
+    Tokenize --> Field{"field in QUERY_FIELDS?"}
+    Field -- "Yes" --> Typed["(field, value) e.g. (port, '>1024')"]
+    Field -- "No" --> Text["(text, raw token)"]
+    Typed --> Eval["_match_query_token()"]
+    Text --> Hay["_row_haystack(): name, pid, port(s), cmd, user, service, address, state, peer"]
+    Hay --> Eval
+    Eval --> Num{"Numeric field?"}
+    Num -- "port / pid / mem / cpu" --> Matcher["_numeric_matcher(): N, N-M, >N, >=N, <N, <=N, K/M/G"]
+    Num -- "No" --> Sub["case-insensitive substring test"]
+    Matcher --> All{"All tokens matched?"}
+    Sub --> All
+    All -- "Yes" --> Chip{"Quick-filter chip"}
+    All -- "No" --> Hide["Row hidden"]
+    Chip -- "tcp / udp / ipv6 / est / mine" --> Show["Row visible"]
+    Chip -- "all" --> Show
+```
+
+---
+
 ## Socket States, Signals & Priority Reference
 
 ### Socket States (`/proc/net` codes)
@@ -544,12 +579,18 @@ A handy cheat sheet of ports you will meet in the table every day.
 | `--all` | Start in **All Sockets** view (includes established) |
 | `--tcp` / `--udp` | Restrict to TCP or UDP sockets |
 | `--port=PORT` | Pre-fill the search box with a port number |
+| `--query=TEXT` | Pre-fill the search box with an advanced query |
+| `--list` | Print an aligned table of matching ports to stdout and exit |
+| `--json` | Print matching ports as JSON (export schema) to stdout and exit |
+| `--kill-port=PORT` | Kill the process(es) listening on PORT without the GUI |
+| `--force` | With `--kill-port`: send SIGKILL instead of SIGTERM |
+| `--yes` | With `--kill-port`: skip the interactive prompt (required when not a TTY) |
 | `--theme=light\|white\|dark\|system` | Override initial theme |
 | `--tray` | Enable system tray indicator icon (`AyatanaAppIndicator3`) |
 | `--zenity` | Force the `zenity --list --checklist` fallback interface |
 | `--install` | Install binary, `512x512` PNG logo, and `.desktop` launcher to `~/.local` |
 | `--uninstall` | Remove user-local installation from `~/.local` |
-| `-v`, `--version` | Print `Linux Port Killer 1.0.0` and exit |
+| `-v`, `--version` | Print `Linux Port Killer 1.1.0` and exit |
 | `-h`, `--help` | Show CLI usage and exit |
 
 ### Keyboard Shortcuts
@@ -580,6 +621,64 @@ Right-clicking any row opens quick actions for the selected task(s):
 
 ---
 
+## Advanced Search Syntax
+
+The search box understands field filters. Every whitespace-separated token must
+match (logical AND); bare words match across name, port, PID, user, address,
+service, state, peer, and command.
+
+| Token | Matches |
+| --- | --- |
+| `port:8080` | Exact port (any port of a grouped app row) |
+| `port:3000-4000` | Inclusive port range |
+| `port:>1024` | Comparison (`>`, `>=`, `<`, `<=`) |
+| `pid:1234` | Owning PID |
+| `user:ahmed` | Username substring |
+| `proto:tcp` | Protocol (`tcp`, `tcp6`, `udp`, `udp6`) |
+| `state:LISTEN` | Socket state substring |
+| `svc:http` | Service name from `/etc/services` |
+| `addr:127.0.0.1` | Local address (or peer) substring |
+| `cmd:node` | Process name or command line substring |
+| `mem:>100M` | Resident memory in KB with K/M/G suffixes |
+| `cpu:>5` | CPU percentage comparison |
+
+Examples:
+
+```
+port:5173                 # exactly Vite's port
+port:3000-4000 proto:tcp  # TCP dev servers in a range
+user:root state:LISTEN    # root-owned listeners
+mem:>500M cmd:firefox     # memory-heavy Firefox processes
+port:>1024 pid:>1000     # high ports owned by higher PIDs
+```
+
+Unknown `field:value` tokens are treated as plain text, so a search for
+`http://localhost:3000` still works as a substring match.
+
+---
+
+## Headless CLI Mode
+
+The same file works without a display for scripts, CI, and remote shells:
+
+```bash
+./port-killer.sh --list                      # aligned table
+./port-killer.sh --list --tcp --port=8080    # filters compose
+./port-killer.sh --list --query='mem:>100M'  # advanced query
+./port-killer.sh --json --all > ports.json   # machine-readable snapshot
+./port-killer.sh --kill-port=5173            # asks y/N when interactive
+./port-killer.sh --kill-port=5173 --yes      # no prompt (scripts)
+./port-killer.sh --kill-port=5173 --yes --force   # SIGKILL immediately
+```
+
+`--kill-port` resolves the listening socket owners, prints the processes it
+will signal, and refuses to run without `--yes` when stdin is not a TTY. After
+SIGTERM it waits 1.3 seconds and reports survivors so you can decide whether to
+re-run with `--force`. Exit codes: `0` success, `1` failure/refused, `2` bad
+arguments.
+
+---
+
 ## Configuration & Snapshot Export Schemas
 
 ### Persistent Settings (`~/.config/port-killer/settings.json`)
@@ -603,8 +702,10 @@ Export via the HeaderBar menu -> **Export Visible Ports to JSON...**:
 [
   {
     "port": 8080,
+    "ports": [8080],
     "protocol": "TCP",
     "address": "0.0.0.0",
+    "peer": "",
     "ipv6": false,
     "state": "LISTEN",
     "service": "http-alt",
@@ -703,7 +804,7 @@ work is bounded by the number of your processes and their open descriptors.
 
 ## Comparison with Other Tools
 
-| Feature | Linux Port Killer v1.0.0 | `fuser -k` | `lsof -i` | `ss -tulpn` | `kill-port` (npx) |
+| Feature | Linux Port Killer v1.1.0 | `fuser -k` | `lsof -i` | `ss -tulpn` | `kill-port` (npx) |
 | --- | --- | --- | --- | --- | --- |
 | Works on native Wayland & X11 | Yes | Yes (CLI) | Yes (CLI) | Yes (CLI) | Yes (CLI) |
 | White, Dark & System themes (explicit CSS) | Yes | N/A | N/A | Terminal theme | N/A |

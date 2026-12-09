@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux Port Killer v1.0.0 - Fast GUI Port Manager & Safe Process Killer
+# Linux Port Killer v1.1.0 - Fast GUI Port Manager & Safe Process Killer
 # Maps listening TCP/UDP sockets from /proc to owning processes, with GTK 3
 # views, White & Dark themes, checkbox multi-selector, kill tree, pause/resume,
 # renice, inspector, CSV/JSON export, and mandatory kill confirmation.
@@ -7,7 +7,7 @@
 
 set -u
 
-APP_VERSION="1.0.0"
+APP_VERSION="1.1.0"
 SCRIPT_PATH="$(readlink -f -- "${BASH_SOURCE[0]}")"
 
 usage() {
@@ -23,6 +23,12 @@ Options:
   --tcp                  Only show TCP sockets
   --udp                  Only show UDP sockets
   --port=PORT            Pre-fill the search box with a port number
+  --query=TEXT           Pre-fill the search box with an advanced query
+  --list                 Print a table of matching ports to stdout and exit
+  --json                 Print matching ports as JSON to stdout and exit
+  --kill-port=PORT       Kill the process(es) listening on PORT (headless)
+  --force                With --kill-port: send SIGKILL instead of SIGTERM
+  --yes                  With --kill-port: skip the interactive prompt
   --theme=MODE           Set theme: light (white), dark, or system
   --tray                 Enable system tray indicator icon (if supported)
   --zenity               Use the lightweight Zenity checklist fallback
@@ -109,6 +115,11 @@ START_VIEW=""
 START_THEME=""
 START_PROTO=""
 START_PORT=""
+START_QUERY=""
+CLI_MODE=""
+CLI_PORT=""
+CLI_FORCE=0
+CLI_YES=0
 ENABLE_TRAY=0
 FORCE_ZENITY=0
 
@@ -135,6 +146,29 @@ for arg in "$@"; do
                 echo "Invalid port: $START_PORT (expected a number)" >&2
                 exit 2
             fi
+            ;;
+        --query=*)
+            START_QUERY="${arg#--query=}"
+            ;;
+        --list)
+            CLI_MODE="list"
+            ;;
+        --json)
+            CLI_MODE="json"
+            ;;
+        --kill-port=*)
+            CLI_MODE="kill"
+            CLI_PORT="${arg#--kill-port=}"
+            if [[ ! "$CLI_PORT" =~ ^[0-9]+$ ]]; then
+                echo "Invalid port: $CLI_PORT (expected a number)" >&2
+                exit 2
+            fi
+            ;;
+        --force)
+            CLI_FORCE=1
+            ;;
+        --yes)
+            CLI_YES=1
             ;;
         --theme=*)
             START_THEME="${arg#--theme=}"
@@ -178,8 +212,19 @@ for arg in "$@"; do
 done
 
 export PORT_KILLER_SCRIPT_PATH="$SCRIPT_PATH"
+export PORT_KILLER_VERSION="$APP_VERSION"
+export PORT_KILLER_START_VIEW="$START_VIEW"
+export PORT_KILLER_START_THEME="$START_THEME"
+export PORT_KILLER_START_PROTO="$START_PROTO"
+export PORT_KILLER_START_PORT="$START_PORT"
+export PORT_KILLER_QUERY="$START_QUERY"
+export PORT_KILLER_TRAY="$ENABLE_TRAY"
+export PORT_KILLER_CLI="$CLI_MODE"
+export PORT_KILLER_KILL_PORT="$CLI_PORT"
+export PORT_KILLER_FORCE="$CLI_FORCE"
+export PORT_KILLER_YES="$CLI_YES"
 
-if [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then
+if [[ -z "$CLI_MODE" && -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then
     echo "Error: No graphical display detected (DISPLAY and WAYLAND_DISPLAY are unset)." >&2
     exit 1
 fi
@@ -324,14 +369,7 @@ run_zenity_fallback() {
     done
 }
 
-if [[ "$FORCE_ZENITY" -eq 0 ]] && command -v python3 >/dev/null 2>&1 && \
-   python3 -c "import gi; gi.require_version('Gtk', '3.0'); from gi.repository import Gtk" >/dev/null 2>&1; then
-    export PORT_KILLER_VERSION="$APP_VERSION"
-    export PORT_KILLER_START_VIEW="$START_VIEW"
-    export PORT_KILLER_START_THEME="$START_THEME"
-    export PORT_KILLER_START_PROTO="$START_PROTO"
-    export PORT_KILLER_START_PORT="$START_PORT"
-    export PORT_KILLER_TRAY="$ENABLE_TRAY"
+run_python_app() {
     exec python3 - "$@" <<'PYEOF'
 import csv
 import json
@@ -342,11 +380,12 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 from collections import deque
 from dataclasses import dataclass
 from typing import Deque, Dict, List, Optional, Sequence, Set, Tuple
 
-APP_VERSION = os.environ.get("PORT_KILLER_VERSION", "1.0.0")
+APP_VERSION = os.environ.get("PORT_KILLER_VERSION", "1.1.0")
 XDG_CONFIG_HOME = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
 CONFIG_DIR = os.path.join(XDG_CONFIG_HOME, "port-killer")
 SETTINGS_PATH = os.path.join(CONFIG_DIR, "settings.json")
@@ -513,6 +552,8 @@ class PortRow:
     socket_state: str
     service: str
     socket_count: int
+    ports: Tuple[int, ...] = ()
+    peer: str = ""
 
 
 class DefaultResolver:
@@ -578,6 +619,53 @@ def endpoint_text(addr: str, port: int) -> str:
     """Render an address:port pair, bracketing IPv6 hosts."""
     host = f"[{addr}]" if ":" in addr else addr
     return f"{host}:{port}"
+
+
+def probe_tcp_port(host: str, port: int, timeout: float = 0.35) -> Tuple[bool, float, str]:
+    """Attempt a short TCP connection to host:port. Returns (ok, elapsed_ms, error)."""
+    start = time.monotonic()
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True, (time.monotonic() - start) * 1000.0, ""
+    except OSError as exc:
+        return False, (time.monotonic() - start) * 1000.0, exc.strerror or str(exc)
+
+
+def is_pid_alive(pid: int) -> bool:
+    """True when /proc/<pid> exists and is not a zombie."""
+    try:
+        with open(f"/proc/{pid}/stat", "r", encoding="utf-8", errors="replace") as fh:
+            stat_text = fh.read()
+        rparen = stat_text.rfind(")")
+        if rparen != -1 and stat_text[rparen + 2:rparen + 3] == "Z":
+            return False
+        return True
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        return False
+
+
+def send_signal_to_pids(
+    pid_labels: Sequence[Tuple[int, str]],
+    sig: int,
+) -> Tuple[List[int], List[str]]:
+    """Signal PIDs directly (no shell). Returns (sent_pids, error_messages)."""
+    sent: List[int] = []
+    errors: List[str] = []
+    seen: Set[int] = set()
+    for pid, label in pid_labels:
+        if pid in seen:
+            continue
+        seen.add(pid)
+        try:
+            os.kill(pid, sig)
+            sent.append(pid)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            errors.append(f"{label} (PID {pid}): Permission denied")
+        except OSError as exc:
+            errors.append(f"{label} (PID {pid}): {exc.strerror}")
+    return sent, errors
 
 
 def load_settings() -> Dict[str, object]:
@@ -1036,7 +1124,7 @@ def _make_socket_row(sock: SocketInfo, procs_by_pid: Dict[int, ProcessInfo]) -> 
 
     return PortRow(
         key=f"sock:{sock.proto}:{sock.inode}",
-        name=lead.display_name if lead else (sock.user or "unknown"),
+        name=lead.name if lead else (sock.user or "unknown"),
         subtitle="",
         main_pid=pid,
         ppid=ppid,
@@ -1064,6 +1152,8 @@ def _make_socket_row(sock: SocketInfo, procs_by_pid: Dict[int, ProcessInfo]) -> 
         socket_state=sock.state_label,
         service=service,
         socket_count=1,
+        ports=(sock.local_port,),
+        peer=endpoint_text(sock.remote_addr, sock.remote_port) if sock.remote_port else "",
     )
 
 
@@ -1082,10 +1172,11 @@ def _make_endpoint_row(key: str, group: Sequence[SocketInfo], procs_by_pid: Dict
     addr_text = addresses[0] + (f" (+{len(addresses) - 1})" if len(addresses) > 1 else "")
     users = sorted({s.user for s in group if s.user})
     protos = tuple(dict.fromkeys(s.proto for s in group))
+    peers = sorted({endpoint_text(s.remote_addr, s.remote_port) for s in group if s.remote_port})
 
     return PortRow(
         key=key,
-        name=lead.display_name if lead else (service or "unknown"),
+        name=lead.name if lead else (service or "unknown"),
         subtitle=service,
         main_pid=pid,
         ppid=ppid,
@@ -1113,6 +1204,8 @@ def _make_endpoint_row(key: str, group: Sequence[SocketInfo], procs_by_pid: Dict
         socket_state=first.state_label,
         service=service,
         socket_count=len(group),
+        ports=tuple(sorted({s.local_port for s in group})),
+        peer=peers[0] if len(peers) == 1 else "",
     )
 
 
@@ -1165,7 +1258,131 @@ def _make_app_row(key: str, group: Sequence[SocketInfo], procs_by_pid: Dict[int,
         socket_state="LISTEN",
         service=service,
         socket_count=len(group),
+        ports=tuple(ports),
     )
+
+
+QUERY_FIELDS = {
+    "port", "pid", "user", "proto", "state", "svc", "service",
+    "addr", "address", "cmd", "name", "mem", "cpu",
+}
+
+
+def parse_query_tokens(query: str) -> List[Tuple[str, str]]:
+    """Split a search query into (field, value) tokens; unknown fields become text."""
+    tokens: List[Tuple[str, str]] = []
+    for raw in (query or "").lower().split():
+        field, sep, value = raw.partition(":")
+        if sep and field in QUERY_FIELDS and value:
+            if field == "service":
+                field = "svc"
+            elif field == "address":
+                field = "addr"
+            elif field == "name":
+                field = "cmd"
+            tokens.append((field, value))
+        else:
+            tokens.append(("text", raw))
+    return tokens
+
+
+def _numeric_matcher(spec: str, units: Optional[Dict[str, float]] = None) -> Optional[object]:
+    """Build a predicate for 'N', 'N-M', '>N', '>=N', '<N', '<=N' with K/M/G suffixes."""
+    match = re.match(r"^(>=|<=|>|<)?(\d+(?:\.\d+)?)([kmg])?(?:-(\d+(?:\.\d+)?)([kmg])?)?$", spec)
+    if not match:
+        return None
+    op, low, low_suffix, high, high_suffix = match.groups()
+    factors = units or {"k": 1024.0, "m": 1024.0 ** 2, "g": 1024.0 ** 3}
+
+    def scale(value: str, suffix: Optional[str]) -> float:
+        return float(value) * factors.get((suffix or "").lower(), 1.0)
+
+    low_val = scale(low, low_suffix)
+    if high is not None:
+        high_val = scale(high, high_suffix)
+        return lambda n: low_val <= n <= high_val
+    if op == ">":
+        return lambda n: n > low_val
+    if op == ">=":
+        return lambda n: n >= low_val
+    if op == "<":
+        return lambda n: n < low_val
+    if op == "<=":
+        return lambda n: n <= low_val
+    return lambda n: n == low_val
+
+
+def _row_haystack(row: PortRow) -> List[str]:
+    fields = [
+        row.name.lower(),
+        str(row.main_pid),
+        str(row.port),
+        row.cmd.lower(),
+        row.user.lower(),
+        row.service.lower(),
+        row.address.lower(),
+        row.socket_state.lower(),
+        row.peer.lower(),
+    ]
+    fields.extend(str(p) for p in row.ports)
+    fields.extend(row.protos)
+    if row.app_id:
+        fields.append(row.app_id.lower())
+    return fields
+
+
+def _match_query_token(row: PortRow, field: str, value: str) -> bool:
+    if field == "text":
+        return any(value in item for item in _row_haystack(row))
+
+    if field == "port":
+        predicate = _numeric_matcher(value)
+        if predicate is None:
+            return False
+        candidates = row.ports or (row.port,)
+        return any(predicate(n) for n in candidates if n > 0)
+    if field == "pid":
+        predicate = _numeric_matcher(value)
+        return predicate is not None and bool(row.pids) and any(predicate(pid) for pid in row.pids)
+    if field == "user":
+        return value in row.user.lower()
+    if field == "proto":
+        return any(value == proto or value in proto for proto in row.protos)
+    if field == "state":
+        return value in row.socket_state.lower()
+    if field == "svc":
+        return value in row.service.lower()
+    if field == "addr":
+        return value in row.address.lower() or value in row.peer.lower()
+    if field == "cmd":
+        return value in row.cmd.lower() or value in row.name.lower()
+    if field == "mem":
+        predicate = _numeric_matcher(value, {"k": 1.0, "m": 1024.0, "g": 1024.0 * 1024.0})
+        return predicate is not None and predicate(row.rss_kb)
+    if field == "cpu":
+        predicate = _numeric_matcher(value)
+        return predicate is not None and predicate(row.cpu)
+    return False
+
+
+def match_query(row: PortRow, query: str) -> bool:
+    """True when every token of the advanced query matches the row."""
+    return all(_match_query_token(row, field, value) for field, value in parse_query_tokens(query))
+
+
+def row_matches_filters(row: PortRow, query: str = "", quick_filter: str = "all") -> bool:
+    """Combine a quick-filter chip with the advanced search query."""
+    if quick_filter == "tcp" and not any(p.startswith("tcp") for p in row.protos):
+        return False
+    if quick_filter == "udp" and not any(p.startswith("udp") for p in row.protos):
+        return False
+    if quick_filter == "ipv6" and not row.is_ipv6:
+        return False
+    if quick_filter == "est" and row.socket_state != "ESTABLISHED":
+        return False
+    if quick_filter == "mine" and not row.pids:
+        return False
+    return match_query(row, query)
 
 
 def build_port_rows(
@@ -1216,6 +1433,202 @@ def collect_descendant_pids(procs: Sequence[ProcessInfo], root_pids: Sequence[in
         result.append(pid)
         stack.extend(children_by_ppid.get(pid, ()))
     return result
+
+
+CSV_HEADER = [
+    "Port", "Protocol", "Address", "State", "Service", "User", "Process",
+    "PID", "ProcessCount", "CPU%", "MemoryKB", "Threads", "Uptime", "Command",
+]
+
+
+def row_to_snapshot_dict(r: PortRow) -> Dict[str, object]:
+    """Serialize one row exactly as documented in the JSON export schema."""
+    return {
+        "port": r.port,
+        "ports": list(r.ports),
+        "protocol": "/".join(p.upper() for p in r.protos),
+        "address": r.address,
+        "peer": r.peer,
+        "ipv6": r.is_ipv6,
+        "state": r.socket_state,
+        "service": r.service,
+        "user": r.user,
+        "process": r.name,
+        "pid": r.main_pid,
+        "pids": list(r.pids),
+        "socket_count": r.socket_count,
+        "cpu_percent": round(r.cpu, 2),
+        "memory_kb": r.rss_kb,
+        "threads": r.threads,
+        "nice": r.nice,
+        "uptime": format_duration(r.uptime_sec),
+        "command": r.cmd,
+    }
+
+
+def rows_to_json_payload(rows: Sequence[PortRow]) -> List[Dict[str, object]]:
+    return [row_to_snapshot_dict(r) for r in rows]
+
+
+def rows_to_csv_matrix(rows: Sequence[PortRow]) -> List[List[object]]:
+    matrix: List[List[object]] = [list(CSV_HEADER)]
+    for r in rows:
+        matrix.append([
+            r.port, "/".join(p.upper() for p in r.protos), r.address,
+            r.socket_state, r.service, r.user, r.name, r.main_pid,
+            len(r.pids), f"{r.cpu:.1f}", r.rss_kb, r.threads,
+            format_duration(r.uptime_sec), r.cmd,
+        ])
+    return matrix
+
+
+def rows_to_markdown(rows: Sequence[PortRow]) -> str:
+    lines = [
+        "| " + " | ".join(CSV_HEADER) + " |",
+        "| " + " | ".join("---" for _ in CSV_HEADER) + " |",
+    ]
+    for row in rows_to_csv_matrix(rows)[1:]:
+        cells = [str(v).replace("|", "\\|").replace("\n", " ") for v in row]
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def _cli_query() -> str:
+    query = os.environ.get("PORT_KILLER_QUERY", "").strip()
+    port = os.environ.get("PORT_KILLER_START_PORT", "").strip()
+    if not query and port:
+        query = f"port:{port}"
+    return query
+
+
+def _cli_view() -> str:
+    view = os.environ.get("PORT_KILLER_START_VIEW", "") or "ports"
+    return view if view in ("ports", "apps", "all") else "ports"
+
+
+def _cli_quick_filter() -> str:
+    proto = os.environ.get("PORT_KILLER_START_PROTO", "")
+    return proto if proto in ("tcp", "udp") else "all"
+
+
+def collect_cli_rows(scanner: "PortScanner") -> List[PortRow]:
+    """Sample once and return filtered, sorted rows for headless output."""
+    sockets, procs, _telemetry = scanner.sample()
+    rows = build_port_rows(sockets, procs, _cli_view())
+    query = _cli_query()
+    quick = _cli_quick_filter()
+    rows = [r for r in rows if row_matches_filters(r, query, quick)]
+    rows.sort(key=lambda r: (r.port, "/".join(r.protos), r.name.lower()))
+    return rows
+
+
+def run_cli_list() -> int:
+    rows = collect_cli_rows(PortScanner())
+    if not rows:
+        print("No matching ports.")
+        return 0
+    print(
+        f"{'PORT':>6}  {'PROTO':<5} {'ADDRESS':<22} {'PID':>7}  "
+        f"{'USER':<12} {'PROCESS':<22} {'STATE':<12} SERVICE"
+    )
+    print("-" * 104)
+    for r in rows:
+        proto = "/".join(p.upper() for p in r.protos)
+        print(
+            f"{r.port:>6}  {proto:<5} {r.address[:22]:<22} {r.main_pid:>7}  "
+            f"{r.user[:12]:<12} {r.name[:22]:<22} {r.socket_state[:12]:<12} {r.service}"
+        )
+    print(f"\n{len(rows)} row(s).")
+    return 0
+
+
+def run_cli_json() -> int:
+    rows = collect_cli_rows(PortScanner())
+    json.dump(rows_to_json_payload(rows), sys.stdout, indent=2)
+    print()
+    return 0
+
+
+def run_cli_kill() -> int:
+    try:
+        port = int(os.environ.get("PORT_KILLER_KILL_PORT", "0"))
+    except ValueError:
+        print("Invalid --kill-port value.", file=sys.stderr)
+        return 1
+    if port <= 0:
+        print("Missing --kill-port=PORT.", file=sys.stderr)
+        return 1
+
+    force = os.environ.get("PORT_KILLER_FORCE") == "1"
+    assume_yes = os.environ.get("PORT_KILLER_YES") == "1"
+
+    sockets, procs, _telemetry = PortScanner().sample()
+    matches = [s for s in sockets if s.local_port == port and s.is_listening]
+    if not matches:
+        print(f"No listening socket found on port {port}.", file=sys.stderr)
+        return 1
+
+    pids = sorted({pid for s in matches for pid in s.pids})
+    users = sorted({s.user for s in matches if s.user})
+    protos = sorted({s.proto.upper() for s in matches})
+    endpoints = sorted({endpoint_text(s.local_addr, s.local_port) for s in matches})
+    print(f"Port {port} ({'/'.join(protos)}) on {', '.join(endpoints)}")
+    if not pids:
+        print(
+            f"Owned by {', '.join(users) or 'another user'}; refusing to signal processes you do not own.",
+            file=sys.stderr,
+        )
+        return 1
+
+    for pid in pids:
+        p = procs.get(pid)
+        print(f"  - {p.display_name if p else 'process'} (PID {pid})")
+
+    sig = signal.SIGKILL if force else signal.SIGTERM
+    sig_name = "SIGKILL" if force else "SIGTERM"
+    if not assume_yes:
+        if not sys.stdin.isatty():
+            print("Refusing to kill without --yes in a non-interactive shell.", file=sys.stderr)
+            return 1
+        answer = input(f"Send {sig_name} to {len(pids)} process(es)? [y/N] ")
+        if answer.strip().lower() not in ("y", "yes"):
+            print("Aborted.")
+            return 1
+
+    labels = [(pid, procs[pid].display_name if pid in procs else "process") for pid in pids]
+    sent, errors = send_signal_to_pids(labels, sig)
+    for err in errors:
+        print(err, file=sys.stderr)
+    print(f"Sent {sig_name} to {len(sent)} process(es).")
+    if not force:
+        time.sleep(1.3)
+        alive = [pid for pid in pids if is_pid_alive(pid)]
+        if alive:
+            print(
+                f"Still running: {', '.join(map(str, alive))}. Re-run with --force for SIGKILL.",
+                file=sys.stderr,
+            )
+            return 1
+    return 0 if sent and not errors else 1
+
+
+def cli_main() -> int:
+    """Headless entrypoints; returns -1 when the GUI should start instead."""
+    mode = os.environ.get("PORT_KILLER_CLI", "")
+    if mode == "list":
+        return run_cli_list()
+    if mode == "json":
+        return run_cli_json()
+    if mode == "kill":
+        return run_cli_kill()
+    return -1
+
+
+if __name__ == "__main__":
+    _cli_rc = cli_main()
+    if _cli_rc >= 0:
+        sys.exit(_cli_rc)
+
 # ======== GTK UI ========
 
 import gi
@@ -1626,6 +2039,7 @@ class PortKillerWindow(Gtk.Window):
         start_theme: Optional[str] = None,
         start_proto: Optional[str] = None,
         start_port: Optional[str] = None,
+        start_query: Optional[str] = None,
         enable_tray: bool = False,
     ) -> None:
         super().__init__(title="Port Killer")
@@ -1657,6 +2071,8 @@ class PortKillerWindow(Gtk.Window):
 
         self.quick_filter = "all"
         self.dialog_open = False
+        self.new_keys: Set[str] = set()
+        self._last_view_for_new: Optional[str] = None
         self._closing = False
         self._updating_header_cb = False
         self._updating_theme_btns = False
@@ -1706,7 +2122,9 @@ class PortKillerWindow(Gtk.Window):
         self._build_ui()
         self.apply_theme(self.theme_mode, persist=False)
 
-        if start_port:
+        if start_query:
+            self.search_entry.set_text(start_query)
+        elif start_port:
             self.search_entry.set_text(start_port)
         if start_proto in ("tcp", "udp"):
             qf_btn = self.qf_buttons.get(start_proto)
@@ -2065,6 +2483,10 @@ class PortKillerWindow(Gtk.Window):
 
         self.search_entry = Gtk.SearchEntry()
         self.search_entry.set_placeholder_text("Search by port, process, PID, user, address, or command (Ctrl+F)...")
+        self.search_entry.set_tooltip_text(
+            "Advanced query syntax: port:8080  port:3000-4000  port:>1024  pid:123  user:ahmed  "
+            "proto:tcp  state:LISTEN  svc:http  addr:127.0.0.1  cmd:node  mem:>100M  cpu:>5"
+        )
         self.search_entry.connect("changed", self._on_filter_changed)
         toolbar.pack_start(self.search_entry, True, True, 0)
 
@@ -2074,6 +2496,7 @@ class PortKillerWindow(Gtk.Window):
         first_qf: Optional[Gtk.RadioButton] = None
         for qkey, qlabel, qtip in (
             ("all", "All", "Show all ports and sockets"),
+            ("mine", "Mine", "Show only ports owned by your processes"),
             ("tcp", "TCP", "Show only TCP sockets"),
             ("udp", "UDP", "Show only UDP sockets"),
             ("ipv6", "IPv6", "Show only IPv6 sockets"),
@@ -2192,6 +2615,8 @@ class PortKillerWindow(Gtk.Window):
         self.inspector_title.set_ellipsize(Pango.EllipsizeMode.END)
         insp_top.pack_start(self.inspector_title, True, True, 0)
 
+        self.test_port_btn = self._make_icon_button("network-transmit-receive-symbolic", "Test Port")
+        self.test_port_btn.connect("clicked", lambda *_: self.test_connection_selected())
         self.copy_port_btn = self._make_icon_button("edit-copy-symbolic", "Copy Port")
         self.copy_port_btn.connect("clicked", lambda *_: self._copy_focused_field("port"))
         self.copy_pid_btn = self._make_icon_button("edit-copy-symbolic", "Copy PID")
@@ -2200,7 +2625,7 @@ class PortKillerWindow(Gtk.Window):
         self.copy_cmd_btn.connect("clicked", lambda *_: self._copy_focused_field("cmd"))
         self.open_dir_btn = self._make_icon_button("folder-open-symbolic", "Open Folder")
         self.open_dir_btn.connect("clicked", lambda *_: self._open_focused_folder())
-        for b in (self.copy_port_btn, self.copy_pid_btn, self.copy_cmd_btn, self.open_dir_btn):
+        for b in (self.test_port_btn, self.copy_port_btn, self.copy_pid_btn, self.copy_cmd_btn, self.open_dir_btn):
             b.set_sensitive(False)
             insp_top.pack_end(b, False, False, 0)
 
@@ -2300,6 +2725,9 @@ class PortKillerWindow(Gtk.Window):
         box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
         add_item("Export Visible Ports to CSV...", lambda: self.export_snapshot("csv"))
         add_item("Export Visible Ports to JSON...", lambda: self.export_snapshot("json"))
+        add_item("Export Visible Ports to Markdown...", lambda: self.export_snapshot("md"))
+        box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
+        add_item("Kill All Visible Ports...", self.kill_all_visible)
         box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
         self.menu_install_btn = add_item("Install to App Menu...", self.install_or_uninstall_interactive)
 
@@ -2417,31 +2845,7 @@ class PortKillerWindow(Gtk.Window):
         self._update_action_state()
 
     def _row_matches_filter(self, row: PortRow, query: str) -> bool:
-        if self.quick_filter == "tcp" and "tcp" not in row.protos:
-            return False
-        if self.quick_filter == "udp" and "udp" not in row.protos:
-            return False
-        if self.quick_filter == "ipv6" and not row.is_ipv6:
-            return False
-        if self.quick_filter == "est" and row.socket_state != "ESTABLISHED":
-            return False
-
-        if not query:
-            return True
-        fields = [
-            row.name.lower(),
-            str(row.main_pid),
-            str(row.port),
-            row.cmd.lower(),
-            row.user.lower(),
-            row.service.lower(),
-            row.address.lower(),
-            row.socket_state.lower(),
-            "/".join(row.protos),
-        ]
-        if row.app_id:
-            fields.append(row.app_id.lower())
-        return any(query in field for field in fields)
+        return row_matches_filters(row, query, self.quick_filter)
 
     def _filter_visible_func(self, model: Gtk.TreeModel, treeiter: Gtk.TreeIter, _data: object) -> bool:
         key = model.get_value(treeiter, self.COL_KEY)
@@ -2554,11 +2958,12 @@ class PortKillerWindow(Gtk.Window):
         if row.main_pid == 0:
             pid_note = "-"
         proto = "/".join(p.upper() for p in row.protos) or "-"
+        peer_note = f"  |  Peer: {row.peer}" if row.peer else ""
         tooltip.set_text(
             f"{row.name}\n"
             f"Port: {proto} {endpoint_text(row.address, row.port)}"
             + (f" ({row.service})" if row.service else "")
-            + f"  |  State: {row.socket_state}  |  User: {row.user or '-'}  |  Sockets: {row.socket_count}\n"
+            + f"  |  State: {row.socket_state}  |  User: {row.user or '-'}  |  Sockets: {row.socket_count}{peer_note}\n"
             f"PID: {pid_note}  |  CPU: {row.cpu:.1f}%  |  Memory: {format_memory(row.rss_kb)}  |  Threads: {row.threads}\n"
             f"{row.cmd}"
         )
@@ -2613,10 +3018,13 @@ class PortKillerWindow(Gtk.Window):
         menu.append(nice_item)
 
         menu.append(Gtk.SeparatorMenuItem())
+        add_item("Test Connection", self.test_connection_selected)
         add_item("Inspect Details", lambda: self.insp_toggle_btn.set_active(True))
         add_item("Copy Port", lambda: self._copy_focused_field("port"))
+        add_item("Copy Endpoint", self._copy_endpoint_selected)
         add_item("Copy PID", lambda: self._copy_focused_field("pid"))
         add_item("Copy Command", lambda: self._copy_focused_field("cmd"))
+        add_item("Copy as JSON", self._copy_json_selected)
         add_item("Open Executable Folder", self._open_focused_folder)
 
         menu.show_all()
@@ -2664,21 +3072,22 @@ class PortKillerWindow(Gtk.Window):
         if target is None:
             self.inspector_title.set_text("Port Inspector: Select a row to inspect details")
             self.inspector_meta.set_text("")
-            for b in (self.copy_port_btn, self.copy_pid_btn, self.copy_cmd_btn, self.open_dir_btn):
+            for b in (self.test_port_btn, self.copy_port_btn, self.copy_pid_btn, self.copy_cmd_btn, self.open_dir_btn):
                 b.set_sensitive(False)
             return
 
-        for b in (self.copy_port_btn, self.copy_pid_btn, self.copy_cmd_btn, self.open_dir_btn):
+        for b in (self.test_port_btn, self.copy_port_btn, self.copy_pid_btn, self.copy_cmd_btn, self.open_dir_btn):
             b.set_sensitive(True)
         if target.port:
             self.inspector_title.set_text(f"{target.name}  (Port {target.port_text})")
         else:
             self.inspector_title.set_text(f"{target.name}  (PID {target.main_pid})")
         proto = "/".join(p.upper() for p in target.protos) or "-"
+        peer_line = f"  |  Peer: {target.peer}" if target.peer else ""
         self.inspector_meta.set_text(
             f"Endpoint: {proto} {endpoint_text(target.address, target.port) if target.port else '-'}"
             f"  |  Service: {target.service or '-'}  |  Socket State: {target.socket_state}"
-            f"  |  Sockets: {target.socket_count}\n"
+            f"  |  Sockets: {target.socket_count}{peer_line}\n"
             f"Owner: {target.name} (PID {target.main_pid})  |  User: {target.user or '-'}"
             f"  |  PPID: {target.ppid}  |  PGID: {target.pgrp}  |  Process State: {PROC_STATE_LABELS.get(target.state, target.state)}"
             f"  |  Nice: {target.nice}  |  Threads: {target.threads}  |  Uptime: {format_duration(target.uptime_sec)}\n"
@@ -2713,6 +3122,60 @@ class PortKillerWindow(Gtk.Window):
             subprocess.Popen(["xdg-open", folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
             self.status_label.set_text("Executable folder unavailable for this process")
+
+    def test_connection_selected(self) -> None:
+        rows = self._get_highlighted_rows() or self._get_selected_rows()
+        if not rows:
+            return
+        r = rows[0]
+        if not any(p.startswith("tcp") for p in r.protos):
+            self.status_label.set_text(f"Port {r.port}: connection test is only available for TCP sockets")
+            return
+        addr = r.address.split(" ")[0]
+        if addr in ("0.0.0.0", "*", ""):
+            host = "127.0.0.1"
+        elif addr == "::":
+            host = "::1"
+        else:
+            host = addr
+        ok, elapsed_ms, err = probe_tcp_port(host, r.port)
+        if ok:
+            self.status_label.set_text(
+                f"Port {r.port} accepted a TCP connection on {host} in {elapsed_ms:.0f} ms"
+            )
+        else:
+            self.status_label.set_text(f"Could not connect to {host}:{r.port} - {err or 'refused'}")
+
+    def _copy_endpoint_selected(self) -> None:
+        rows = self._get_highlighted_rows() or self._get_selected_rows()
+        if not rows:
+            return
+        r = rows[0]
+        proto = "/".join(p.upper() for p in r.protos) or "-"
+        value = f"{proto} {endpoint_text(r.address, r.port)}" if r.port else proto
+        cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        cb.set_text(value, -1)
+        self.status_label.set_text(f"Copied endpoint {value} to clipboard")
+
+    def _copy_json_selected(self) -> None:
+        rows = self._get_highlighted_rows() or self._get_selected_rows()
+        if not rows:
+            return
+        payload = json.dumps(rows_to_json_payload(rows), indent=2)
+        cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        cb.set_text(payload, -1)
+        self.status_label.set_text(f"Copied {len(rows)} row(s) as JSON to clipboard")
+
+    def kill_all_visible(self) -> None:
+        rows = [
+            self.rows_by_key[k]
+            for k in sorted(self._collect_visible_keys())
+            if k in self.rows_by_key and self.rows_by_key[k].root_pids
+        ]
+        if not rows:
+            self.status_label.set_text("No killable rows are visible")
+            return
+        self.confirm_and_kill_selected(tree_kill=False, override_rows=rows)
 
     def _update_action_state(self) -> None:
         checked_count = sum(1 for k in self.checked_keys if k in self.rows_by_key)
@@ -2783,6 +3246,8 @@ class PortKillerWindow(Gtk.Window):
         badges: List[str] = []
         if r.subtitle:
             badges.append(f"<span size='small' alpha='65%'>({GLib.markup_escape_text(r.subtitle)})</span>")
+        if r.key in self.new_keys:
+            badges.append("<span size='small' foreground='#3fb950'>[new]</span>")
         if r.state == "T":
             badges.append("<span size='small' foreground='#38bdf8'>[Paused]</span>")
         elif r.state == "Z":
@@ -2868,7 +3333,11 @@ class PortKillerWindow(Gtk.Window):
         self._update_telemetry_ui(telemetry)
 
         rows = build_port_rows(sockets, procs_by_pid, self.view_mode)
+        same_view = self.view_mode == self._last_view_for_new
+        self._last_view_for_new = self.view_mode
+        previous_keys = set(self.rows_by_key)
         self.rows_by_key = {r.key: r for r in rows}
+        self.new_keys = (set(self.rows_by_key) - previous_keys) if (previous_keys and same_view) else set()
         self.checked_keys = {k for k in self.checked_keys if k in self.rows_by_key}
 
         self._sync_flat_store(rows)
@@ -2909,29 +3378,6 @@ class PortKillerWindow(Gtk.Window):
             names += f" (+{len(targets) - 3} more)"
         return names
 
-    @staticmethod
-    def _send_signal_to_pids(
-        pid_labels: Sequence[Tuple[int, str]],
-        sig: int,
-    ) -> Tuple[List[int], List[str]]:
-        sent: List[int] = []
-        errors: List[str] = []
-        seen: Set[int] = set()
-        for pid, label in pid_labels:
-            if pid in seen:
-                continue
-            seen.add(pid)
-            try:
-                os.kill(pid, sig)
-                sent.append(pid)
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                errors.append(f"{label} (PID {pid}): Permission denied")
-            except OSError as exc:
-                errors.append(f"{label} (PID {pid}): {exc.strerror}")
-        return sent, errors
-
     def _notify(self, summary: str, body: str) -> None:
         if not self.notify_kill or not HAS_NOTIFY:
             return
@@ -2948,7 +3394,7 @@ class PortKillerWindow(Gtk.Window):
         resume = all(r.state == "T" for r in targets)
         sig = signal.SIGCONT if resume else signal.SIGSTOP
         pid_labels = [(pid, r.name) for r in targets for pid in r.pids]
-        sent, errors = self._send_signal_to_pids(pid_labels, sig)
+        sent, errors = send_signal_to_pids(pid_labels, sig)
         if errors:
             self._show_error("Pause / Resume Failed", "\n".join(errors))
         if sent:
@@ -2981,8 +3427,9 @@ class PortKillerWindow(Gtk.Window):
             )
             self.refresh_tasks()
 
-    def confirm_and_kill_selected(self, tree_kill: bool = False) -> None:
-        selected = [r for r in self._get_selected_rows() if r.root_pids]
+    def confirm_and_kill_selected(self, tree_kill: bool = False, override_rows: Optional[Sequence[PortRow]] = None) -> None:
+        source = list(override_rows) if override_rows else self._get_selected_rows()
+        selected = [r for r in source if r.root_pids]
         if not selected:
             return
 
@@ -3073,7 +3520,7 @@ class PortKillerWindow(Gtk.Window):
                 if pid != self.scanner.self_pid:
                     pid_labels.append((pid, r.name))
 
-        sent_pids, errors = self._send_signal_to_pids(pid_labels, sig)
+        sent_pids, errors = send_signal_to_pids(pid_labels, sig)
         if errors:
             self._show_error("Could not kill some tasks", "\n".join(errors))
 
@@ -3092,15 +3539,7 @@ class PortKillerWindow(Gtk.Window):
             )
 
     def _is_pid_alive(self, pid: int) -> bool:
-        try:
-            with open(f"/proc/{pid}/stat", "r", encoding="utf-8", errors="replace") as fh:
-                stat_text = fh.read()
-            rparen = stat_text.rfind(")")
-            if rparen != -1 and stat_text[rparen + 2:rparen + 3] == "Z":
-                return False
-            return True
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
-            return False
+        return is_pid_alive(pid)
 
     def _check_survivors(self, targets: Sequence[PortRow], pids: Sequence[int]) -> None:
         if self._closing:
@@ -3128,7 +3567,7 @@ class PortKillerWindow(Gtk.Window):
         keep_btn.grab_focus()
 
         if self._run_modal_dialog(dialog) == self.RESP_SIGKILL:
-            _, errors = self._send_signal_to_pids([(pid, "Process") for pid in alive], signal.SIGKILL)
+            _, errors = send_signal_to_pids([(pid, "Process") for pid in alive], signal.SIGKILL)
             if errors:
                 self._show_error("Force Kill Failed", "\n".join(errors))
             GLib.timeout_add(250, lambda: (self.refresh_tasks(), False)[1])
@@ -3155,45 +3594,16 @@ class PortKillerWindow(Gtk.Window):
             target_path = resp
 
         if fmt == "json":
-            payload = [
-                {
-                    "port": r.port,
-                    "protocol": "/".join(p.upper() for p in r.protos),
-                    "address": r.address,
-                    "ipv6": r.is_ipv6,
-                    "state": r.socket_state,
-                    "service": r.service,
-                    "user": r.user,
-                    "process": r.name,
-                    "pid": r.main_pid,
-                    "pids": list(r.pids),
-                    "socket_count": r.socket_count,
-                    "cpu_percent": round(r.cpu, 2),
-                    "memory_kb": r.rss_kb,
-                    "threads": r.threads,
-                    "nice": r.nice,
-                    "uptime": format_duration(r.uptime_sec),
-                    "command": r.cmd,
-                }
-                for r in rows
-            ]
             with open(target_path, "w", encoding="utf-8") as fh:
-                json.dump(payload, fh, indent=2)
+                json.dump(rows_to_json_payload(rows), fh, indent=2)
+        elif fmt == "md":
+            with open(target_path, "w", encoding="utf-8") as fh:
+                fh.write(rows_to_markdown(rows))
         else:
             with open(target_path, "w", newline="", encoding="utf-8") as fh:
                 writer = csv.writer(fh)
-                writer.writerow([
-                    "Port", "Protocol", "Address", "State", "Service", "User",
-                    "Process", "PID", "ProcessCount", "CPU%", "MemoryKB",
-                    "Threads", "Uptime", "Command",
-                ])
-                for r in rows:
-                    writer.writerow([
-                        r.port, "/".join(p.upper() for p in r.protos), r.address,
-                        r.socket_state, r.service, r.user, r.name, r.main_pid,
-                        len(r.pids), f"{r.cpu:.1f}", r.rss_kb, r.threads,
-                        format_duration(r.uptime_sec), r.cmd,
-                    ])
+                for line in rows_to_csv_matrix(rows):
+                    writer.writerow(line)
 
         self.status_label.set_text(f"Exported {len(rows)} rows to {os.path.basename(target_path)}")
         return target_path
@@ -3227,12 +3637,14 @@ def main() -> None:
     start_theme = os.environ.get("PORT_KILLER_START_THEME") or None
     start_proto = os.environ.get("PORT_KILLER_START_PROTO") or None
     start_port = os.environ.get("PORT_KILLER_START_PORT") or None
+    start_query = os.environ.get("PORT_KILLER_QUERY") or None
     enable_tray = os.environ.get("PORT_KILLER_TRAY") == "1"
     win = PortKillerWindow(
         start_view=start_view,
         start_theme=start_theme,
         start_proto=start_proto,
         start_port=start_port,
+        start_query=start_query,
         enable_tray=enable_tray,
     )
     win.connect("destroy", Gtk.main_quit)
@@ -3244,6 +3656,19 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 PYEOF
+}
+
+if [[ -n "$CLI_MODE" ]]; then
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "Error: python3 is required for --list, --json, and --kill-port." >&2
+        exit 1
+    fi
+    run_python_app "$@"
+fi
+
+if [[ "$FORCE_ZENITY" -eq 0 ]] && command -v python3 >/dev/null 2>&1 && \
+   python3 -c "import gi; gi.require_version('Gtk', '3.0'); from gi.repository import Gtk" >/dev/null 2>&1; then
+    run_python_app "$@"
 fi
 
 run_zenity_fallback

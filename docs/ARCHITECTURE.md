@@ -25,7 +25,11 @@ port-killer.sh
     │   │                     is_listening_socket, parse_proc_net_line,
     │   │                     read_socket_table, read_all_sockets
     │   ├── PortScanner (process sampling, inode owners, CPU deltas, cache)
-    │   └── Row builders: build_port_rows, collect_descendant_pids
+    │   ├── Row builders: build_port_rows, collect_descendant_pids
+    │   ├── Query engine: parse_query_tokens, match_query, row_matches_filters
+    │   ├── Serializers: rows_to_json_payload, rows_to_csv_matrix, rows_to_markdown
+    │   ├── Process control: send_signal_to_pids, is_pid_alive, probe_tcp_port
+    │   └── CLI entry: cli_main (--list / --json / --kill-port)
     └── GTK UI (requires gi)                <- marker: # ======== GTK UI ========
         ├── DesktopIndex, CpuSparkline
         ├── PortKillerWindow (header, telemetry, toolbar, table, inspector, action bar)
@@ -43,7 +47,7 @@ section on machines without GTK, keeping core logic fully covered headless.
 | `StaticProcMeta` | Cached immutable process metadata | `comm`, `exe_path`, `name`, `cmd`, `app_id`, `display_name`, `icon_name`, `is_critical`, `is_infra` |
 | `ProcessInfo` | One sampled process | `pid`, `ppid`, `pgrp`, `state`, `cpu`, `rss_kb`, `threads`, `nice`, `uptime_sec`, `user`, ... |
 | `SocketInfo` | One socket parsed from `/proc/net` | `proto`, `family`, `local_addr/port`, `remote_addr/port`, `state_code/label`, `uid`, `user`, `inode`, `is_listening`, `pids` |
-| `PortRow` | One table row (endpoint, app, or socket) | Aggregated process fields + `port_text`, `protos`, `address`, `is_ipv6`, `socket_state`, `service`, `socket_count` |
+| `PortRow` | One table row (endpoint, app, or socket) | Aggregated process fields + `port_text`, `protos`, `address`, `is_ipv6`, `socket_state`, `service`, `socket_count`, `ports`, `peer` |
 
 ## 3. `/proc/net` Socket Tables
 
@@ -171,3 +175,31 @@ palette via `is_dark`.
 - Socket tables are small (a few hundred lines); the descriptor walk is the
   dominant cost and is bounded by the number of own processes x descriptors.
 - Refresh intervals of 1/2/3/5 s (or Paused) are user-selectable.
+
+## 11. Query Engine
+
+`parse_query_tokens()` splits a search string into `(field, value)` tokens. A
+token is typed only when its prefix is a known field (`port`, `pid`, `user`,
+`proto`, `state`, `svc`, `addr`, `cmd`, `mem`, `cpu`); anything else becomes a
+plain-text token. `match_query()` requires every token to match (AND).
+
+Numeric fields accept `N`, `N-M`, `>N`, `>=N`, `<N`, `<=N` and `K/M/G` suffixes
+through `_numeric_matcher()`. Memory values are in KB, so `mem:>100M` means
+more than 102400 KB. `row_matches_filters()` layers the quick-filter chips
+(`tcp`, `udp`, `ipv6`, `est`, `mine`) on top, and is shared verbatim by the GUI
+and the CLI.
+
+## 12. Headless CLI
+
+`cli_main()` runs only when the process is `__main__` and the wrapper exported
+`PORT_KILLER_CLI`. It returns `-1` to continue into the GTK UI, or an exit code
+for:
+
+- `--list`: sample once, filter, sort by port, print an aligned table.
+- `--json`: print `rows_to_json_payload()` - the same schema as the GUI export.
+- `--kill-port=PORT`: resolve listening owners, print them, require `--yes`
+  when stdin is not a TTY, send SIGTERM (or SIGKILL with `--force`), then report
+  survivors after 1.3 s. It never signals processes owned by another user.
+
+Because these modes run before the `gi` import, they work on servers with no
+display and no GTK installation.

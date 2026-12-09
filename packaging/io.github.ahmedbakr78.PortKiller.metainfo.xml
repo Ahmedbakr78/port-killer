@@ -26,6 +26,11 @@
   <url type="homepage">https://ahmedbakr78.github.io/port-killer/</url>
   <url type="vcs-browser">https://github.com/Ahmedbakr78/port-killer</url>
   <releases>
+    <release version="1.1.0" date="2026-12-10">
+      <description>
+        <p>Power release: advanced query syntax (port ranges, comparators, field filters), headless CLI modes (--list, --json, --kill-port), TCP connection testing, new-port badges, Kill All Visible, Markdown export, Mine quick filter, peer endpoint details, and shared pure-logic test coverage.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-09">
       <description>
         <p>Initial release with pure /proc socket sampling, port-to-process mapping, three views, checkbox multi-selector, kill tree, pause/resume, renice, inspector, CSV/JSON export, Zenity fallback, and AppImage/DEB packaging.</p>

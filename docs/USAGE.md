@@ -38,8 +38,30 @@ Use the **Established** quick filter to focus on active connections.
 
 - Type in the search box (`Ctrl+F`) to match port, process name, PID, user,
   address, service, socket state, cgroup app id, or command line.
-- Quick chips: **All**, **TCP**, **UDP**, **IPv6**, **Established**.
+- Quick chips: **All**, **Mine**, **TCP**, **UDP**, **IPv6**, **Established**.
 - Filters combine: for example `--all` + **Established** + query `:443`.
+
+### Advanced query syntax
+
+Field tokens can be mixed with plain text; all tokens must match (AND):
+
+| Token | Matches |
+| --- | --- |
+| `port:8080` | Exact port (any port of a grouped app row) |
+| `port:3000-4000` | Inclusive port range |
+| `port:>1024` | Comparison (`>`, `>=`, `<`, `<=`) |
+| `pid:1234` | Owning PID |
+| `user:ahmed` | Username substring |
+| `proto:tcp` | Protocol (`tcp`, `tcp6`, `udp`, `udp6`) |
+| `state:LISTEN` | Socket state substring |
+| `svc:http` | Service name |
+| `addr:127.0.0.1` | Local address or peer substring |
+| `cmd:node` | Process name or command line |
+| `mem:>100M` | Resident memory (K/M/G suffixes) |
+| `cpu:>5` | CPU percentage |
+
+Example: `port:3000-4000 proto:tcp user:ahmed` finds your TCP dev servers in
+that range. Unknown `field:value` tokens are treated as plain text.
 
 ## Selecting Rows
 
@@ -62,6 +84,12 @@ Use the **Established** quick filter to focus on active connections.
 **Kill Tree...** signals the selected processes and all descendants - useful for
 launcher scripts and parent workers.
 
+**Kill All Visible Ports...** in the tools menu batch-terminates every killable
+row under the current filter through the same confirmation dialog.
+
+**Test Connection** (context menu or inspector) opens a short TCP probe against
+the selected port and reports latency or the refusal reason in the status bar.
+
 ## Pause, Resume & Renice
 
 - **Pause** sends `SIGSTOP` to all PIDs of the selection; the button becomes
@@ -72,16 +100,35 @@ launcher scripts and parent workers.
 ## Inspector
 
 Toggle with `Ctrl+I` or the **Inspector** button. It shows the endpoint
-(protocol, address, service, state, socket count), owner process details
+(protocol, address, service, state, socket count, peer), owner process details
 (PID, PPID, PGID, process state, nice, threads, uptime), executable path,
-command line, and cgroup scope. Buttons: **Copy Port**, **Copy PID**,
-**Copy Cmd**, **Open Folder**.
+command line, and cgroup scope. Buttons: **Test Port**, **Copy Port**,
+**Copy PID**, **Copy Cmd**, **Open Folder**.
 
 ## Export
 
-Menu -> **Export Visible Ports to CSV...** or **... to JSON...**. Only rows that
-pass the current search/filter are exported, sorted by port. See the README for
-the JSON schema and CSV column list.
+Menu -> **Export Visible Ports to CSV...**, **... to JSON...**, or
+**... to Markdown...**. Only rows that pass the current search/filter are
+exported, sorted by port. See the README for the JSON schema and CSV columns.
+
+## Headless CLI
+
+No display is required for these modes:
+
+```bash
+./port-killer.sh --list                      # aligned table
+./port-killer.sh --list --tcp --port=8080    # filters compose
+./port-killer.sh --list --query='mem:>100M'  # advanced query
+./port-killer.sh --json --all > ports.json   # export schema on stdout
+./port-killer.sh --kill-port=5173            # asks y/N when interactive
+./port-killer.sh --kill-port=5173 --yes      # no prompt (scripts)
+./port-killer.sh --kill-port=5173 --yes --force   # SIGKILL
+```
+
+`--kill-port` prints the resolved owner processes first, refuses to run without
+`--yes` when stdin is not a TTY, and reports survivors 1.3 seconds after
+SIGTERM so you can decide whether to re-run with `--force`. Exit codes: `0`
+success, `1` failure or refused, `2` invalid arguments.
 
 ## Themes & Refresh
 

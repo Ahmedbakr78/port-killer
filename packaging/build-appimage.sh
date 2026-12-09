@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build universal Linux_Port_Killer-1.0.0-x86_64.AppImage
+# Build universal Linux_Port_Killer-1.1.0-x86_64.AppImage
 
 set -euo pipefail
 
@@ -9,7 +9,7 @@ BUILD_DIR="${ROOT_DIR}/build/appimage"
 APPDIR="${BUILD_DIR}/AppDir"
 TOOLS_DIR="${ROOT_DIR}/build/tools"
 DIST_DIR="${ROOT_DIR}/dist"
-VERSION="1.0.0"
+VERSION="1.1.0"
 OUT_APPIMAGE="${DIST_DIR}/Linux_Port_Killer-${VERSION}-x86_64.AppImage"
 SRC_PNG="${PKG_DIR}/io.github.ahmedbakr78.PortKiller.png"
 

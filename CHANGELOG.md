@@ -4,6 +4,33 @@ All notable changes to Linux Port Killer are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-10
+
+### Added
+
+- Advanced query syntax in the search box: `port:8080`, `port:3000-4000`,
+  `port:>1024`, `pid:123`, `user:ahmed`, `proto:tcp`, `state:LISTEN`,
+  `svc:http`, `addr:127.0.0.1`, `cmd:node`, `mem:>100M`, `cpu:>5`, all ANDed.
+- Headless CLI modes: `--list` (aligned table), `--json` (export schema), and
+  `--kill-port=PORT` with `--force` and `--yes`.
+- `--query=TEXT` to pre-fill the GUI search with an advanced query.
+- TCP **Test Connection** action in the context menu and inspector.
+- New-port `[new]` badges on rows that appeared since the previous refresh.
+- **Kill All Visible Ports...** action and **Markdown** snapshot export.
+- **Mine** quick filter for ports owned by your processes.
+- Peer endpoint details in tooltips and the inspector.
+- Copy Endpoint and Copy as JSON context actions.
+- Shared pure-logic query engine used by both the GUI and CLI.
+- Additional automated tests for query matching, TCP probing, serializers, and
+  headless CLI list/json/kill flows.
+
+### Changed
+
+- Port owner names now show the process name (e.g. `node`) rather than the
+  inherited cgroup application name; the Apps view still groups by app.
+- The TCP/UDP quick filters now correctly include `tcp6`/`udp6` sockets.
+- Version bumped to 1.1.0.
+
 ## [1.0.0] - 2026-12-09
 
 ### Added
