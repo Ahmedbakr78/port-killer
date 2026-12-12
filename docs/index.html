@@ -1,11 +1,50 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Linux Port Killer - GUI Port Manager &amp; Safe Process Killer</title>
-<meta name="description" content="Fast, zero-dependency Linux GUI that maps every listening TCP/UDP port to its process and kills it safely - with White/Dark themes, multi-select, kill tree, inspector, CSV/JSON export, AppImage and DEB packages.">
+<meta name="description" content="Fast, zero-dependency Linux GUI that maps every listening TCP/UDP port to its process and kills it safely - with White/Dark themes, multi-select, kill tree, inspector, settings hub, responsive layout, CSV/JSON/Markdown/HTML export, AppImage and DEB packages.">
+<meta name="keywords" content="linux port killer, port manager, process killer, gtk3, python, bash, tcp, udp, ipv6, procfs, developer tools, appimage, debian, flatpak, wayland, x11, system monitor">
+<meta name="author" content="Ahmed Bakr">
+<link rel="canonical" href="https://ahmedbakr78.github.io/port-killer/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Linux Port Killer - GUI Port Manager &amp; Safe Process Killer">
+<meta property="og:description" content="Find the process behind any port and kill it safely. Pure /proc engine, GTK 3, White/Dark themes, headless CLI, AppImage and DEB.">
+<meta property="og:url" content="https://ahmedbakr78.github.io/port-killer/">
+<meta property="og:image" content="https://ahmedbakr78.github.io/port-killer/assets/banner.svg">
+<meta property="og:site_name" content="Linux Port Killer">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Linux Port Killer - GUI Port Manager &amp; Safe Process Killer">
+<meta name="twitter:description" content="Find the process behind any port and kill it safely. Pure /proc engine, GTK 3, White/Dark themes, headless CLI, AppImage and DEB.">
+<meta name="twitter:image" content="https://ahmedbakr78.github.io/port-killer/assets/banner.svg">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Linux Port Killer",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux",
+  "softwareVersion": "1.2.0",
+  "license": "https://spdx.org/licenses/AGPL-3.0-only.html",
+  "url": "https://ahmedbakr78.github.io/port-killer/",
+  "author": {"@type": "Person", "name": "Ahmed Bakr"},
+  "description": "Fast, zero-dependency GTK 3 port manager and safe process killer for Linux.",
+  "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+}
+</script>
 <meta name="theme-color" content="#0b1220">
+<script>
+  (function () {
+    try {
+      var saved = localStorage.getItem('pk-theme');
+      if (saved === 'light' || saved === 'dark') {
+        document.documentElement.setAttribute('data-theme', saved);
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', saved === 'light' ? '#f6f8fc' : '#0b1220');
+      }
+    } catch (e) {}
+  })();
+</script>
 <link rel="icon" type="image/png" href="assets/favicon.png">
 <style>
   :root {
@@ -326,7 +365,129 @@
     .foot-grid { grid-template-columns: 1fr; }
     section { padding: 64px 0; }
     .hero { padding: 60px 0 40px; }
+    .wrap { width: calc(100% - 28px); }
+    .nav-inner { gap: 10px; }
+    .brand small { display: none; }
+    .hero-actions .btn { width: 100%; justify-content: center; }
+    .mock-table th:nth-child(n+7), .mock-table td:nth-child(n+7) { display: none; }
+    .mock-telemetry span:nth-child(n+4) { display: none; }
+    .version-pill { font-size: 12px; }
+    .tab { padding: 8px 12px; font-size: 12.5px; }
+    .shortcut { flex-direction: column; align-items: flex-start; gap: 6px; }
+    .foot-bottom { flex-direction: column; }
+    .section-sub { font-size: 15.5px; }
+    .theme-toggle { width: 36px; height: 36px; }
   }
+
+  /* ---------- About, topics & releases ---------- */
+  .about-grid { display: grid; grid-template-columns: 1.2fr .8fr; gap: 34px; margin-top: 38px; align-items: start; }
+  .topics { display: flex; flex-wrap: wrap; gap: 8px; }
+  .topic {
+    font-family: var(--mono); font-size: 12px; color: var(--accent);
+    background: #0e2337; border: 1px solid #173654; border-radius: 999px; padding: 4px 11px;
+  }
+  .meta-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 8px 20px; }
+  .meta-row { display: flex; justify-content: space-between; gap: 14px; padding: 11px 0; border-bottom: 1px solid var(--line-soft); font-size: 13.5px; }
+  .meta-row:last-child { border-bottom: 0; }
+  .meta-row span { color: var(--muted-2); }
+  .meta-row b { color: var(--text); text-align: right; }
+  .release-list { margin-top: 36px; border-top: 1px solid var(--line-soft); }
+  .release { display: grid; grid-template-columns: 130px 1fr; gap: 26px; padding: 24px 0; border-bottom: 1px solid var(--line-soft); }
+  .release .ver { font-family: var(--mono); font-weight: 700; color: var(--accent); font-size: 15px; }
+  .release .date { color: var(--muted-2); font-size: 12.5px; margin-top: 4px; }
+  .release h3 { font-size: 18px; margin-bottom: 7px; }
+  .release p { color: var(--muted); font-size: 14px; max-width: 820px; }
+  .release .rel-tags { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .release .rel-link { display: inline-flex; margin-top: 10px; font-size: 13.5px; font-weight: 700; }
+  @media (max-width: 900px) {
+    .about-grid { grid-template-columns: 1fr; }
+    .release { grid-template-columns: 1fr; gap: 10px; }
+  }
+
+  /* ---------- Theme toggle ---------- */
+  .theme-toggle {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 38px; height: 38px; flex: 0 0 auto; cursor: pointer;
+    background: #101b2d; color: var(--text);
+    border: 1px solid var(--line); border-radius: 10px;
+  }
+  .theme-toggle:hover { background: #16233a; }
+  .theme-toggle svg { width: 17px; height: 17px; fill: currentColor; }
+  .theme-toggle .moon { display: none; }
+
+  /* ---------- Mobile nav drawer ---------- */
+  .menu-toggle { display: none; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; }
+  .menu-toggle svg { width: 18px; height: 18px; fill: currentColor; }
+  .nav-backdrop {
+    position: fixed; inset: 68px 0 0; z-index: 40;
+    background: rgba(3, 8, 16, 0.55); display: none;
+  }
+  .nav-backdrop.show { display: block; }
+  @media (max-width: 1020px) {
+    .menu-toggle { display: inline-flex; }
+    nav.links.open {
+      position: fixed; top: 68px; left: 0; right: 0; z-index: 50;
+      max-height: calc(100vh - 68px); overflow-y: auto;
+      flex-direction: column; gap: 2px; margin: 0;
+      background: #0d1524; border-bottom: 1px solid var(--line);
+      padding: 14px 20px 24px;
+      box-shadow: 0 24px 40px rgba(0, 0, 0, .45);
+    }
+    nav.links.open a { padding: 12px 14px; font-size: 15px; border-radius: 10px; }
+    body.nav-open { overflow: hidden; }
+  }
+
+  /* ---------- Light theme ---------- */
+  html[data-theme="light"] { color-scheme: light; }
+  html[data-theme="light"] body { background: #f6f8fc; color: #0f172a; }
+  html[data-theme="light"] {
+    --bg: #f6f8fc; --bg-soft: #eef3fa; --card: #ffffff; --card-2: #ffffff;
+    --line: #d8e1ee; --line-soft: #e6edf6; --text: #0f172a;
+    --muted: #516079; --muted-2: #6b7a92;
+    --accent: #0b6bcb; --accent-2: #2563eb;
+    --green: #0f8a4f; --red: #dc2626; --amber: #b45309;
+  }
+  html[data-theme="light"] header.nav { background: rgba(255, 255, 255, .88); }
+  html[data-theme="light"] nav.links a:hover { background: #eef3fa; color: #0f172a; }
+  html[data-theme="light"] nav.links.open { background: #ffffff; }
+  html[data-theme="light"] .version-pill { background: #ffffff; }
+  html[data-theme="light"] .btn-ghost { background: #ffffff; }
+  html[data-theme="light"] .btn-ghost:hover { background: #eef3fa; }
+  html[data-theme="light"] .card { background: #ffffff; }
+  html[data-theme="light"] .card:hover { border-color: #b9c8dd; }
+  html[data-theme="light"] .card .ico { background: #e8f1fd; border-color: #c6ddf7; }
+  html[data-theme="light"] .view-badge,
+  html[data-theme="light"] .pipe-num { background: #e8f1fd; border-color: #c6ddf7; }
+  html[data-theme="light"] .view-card { background: #ffffff; }
+  html[data-theme="light"] .view-table td { border-bottom-color: #edf2f9; color: #334155; }
+  html[data-theme="light"] .tab { background: #ffffff; }
+  html[data-theme="light"] .tab.active { background: #e8f1fd; border-color: #9cc3ee; color: #0f172a; }
+  html[data-theme="light"] .signal-table,
+  html[data-theme="light"] details { background: #ffffff; }
+  html[data-theme="light"] .signal-table th,
+  html[data-theme="light"] .compare th { background: #eef3fa; }
+  html[data-theme="light"] .compare .col-us { background: #e8f1fd; }
+  html[data-theme="light"] details p code { background: #e8f1fd; border-color: #c6ddf7; color: #0b5fb8; }
+  html[data-theme="light"] details[open] { border-color: #b9c8dd; }
+  html[data-theme="light"] footer { background: #eef2f9; }
+  html[data-theme="light"] kbd { background: #ffffff; }
+  html[data-theme="light"] .theme-toggle { background: #ffffff; }
+  html[data-theme="light"] .theme-toggle:hover { background: #eef3fa; }
+  html[data-theme="light"] .topic { background: #e8f1fd; border-color: #c6ddf7; }
+  html[data-theme="light"] .meta-card { background: #ffffff; }
+  html[data-theme="light"] .menu-toggle { color: #0f172a; }
+  html[data-theme="light"] .hero h1 .grad { background: linear-gradient(100deg, #0b6bcb, #1d4ed8 50%, #7c3aed); -webkit-background-clip: text; background-clip: text; }
+  html[data-theme="light"] .hero::before { opacity: .5; }
+  html[data-theme="light"] .theme-toggle .sun { display: none; }
+  html[data-theme="light"] .theme-toggle .moon { display: block; }
+
+  /* ---------- Invisible scrollbars everywhere ---------- */
+  html { scrollbar-width: none; -ms-overflow-style: none; }
+  html::-webkit-scrollbar, body::-webkit-scrollbar { width: 0; height: 0; display: none; }
+  .code, .arch, .table-scroll, .tabs, nav.links.open { scrollbar-width: none; }
+  .code::-webkit-scrollbar, .arch::-webkit-scrollbar,
+  .table-scroll::-webkit-scrollbar, .tabs::-webkit-scrollbar,
+  nav.links.open::-webkit-scrollbar { display: none; }
 </style>
 </head>
 <body>
@@ -335,7 +496,7 @@
   <div class="wrap nav-inner">
     <a class="brand" href="#top">
       <img src="assets/logo.png" alt="Linux Port Killer logo">
-      Linux Port Killer <small>v1.1.0</small>
+      Linux Port Killer <small>v1.2.0</small>
     </a>
     <nav class="links" id="navLinks">
       <a href="#features">Features</a>
@@ -352,9 +513,16 @@
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
       View on GitHub
     </a>
-    <button class="menu-toggle" id="menuToggle" aria-label="Toggle navigation">Menu</button>
+    <button class="theme-toggle" id="themeToggle" aria-label="Toggle light and dark theme" title="Toggle light and dark theme">
+      <svg class="sun" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM7.25.75a.75.75 0 0 1 1.5 0v1.5a.75.75 0 0 1-1.5 0V.75Zm0 13a.75.75 0 0 1 1.5 0v1.5a.75.75 0 0 1-1.5 0v-1.5ZM.75 7.25a.75.75 0 0 1 0 1.5h1.5a.75.75 0 0 1 0-1.5H.75Zm13 0a.75.75 0 0 1 0 1.5h1.5a.75.75 0 0 1 0-1.5h-1.5ZM2.7 2.7a.75.75 0 0 1 1.06 0l1.06 1.06A.75.75 0 1 1 3.76 4.82L2.7 3.76a.75.75 0 0 1 0-1.06Zm9.54 9.54a.75.75 0 0 1 1.06 0l1.06 1.06a.75.75 0 1 1-1.06 1.06l-1.06-1.06a.75.75 0 0 1 0-1.06Zm2.12-9.54a.75.75 0 0 1 0 1.06l-1.06 1.06a.75.75 0 1 1-1.06-1.06L13.3 2.7a.75.75 0 0 1 1.06 0ZM4.82 11.18a.75.75 0 0 1 0 1.06L3.76 13.3a.75.75 0 1 1-1.06-1.06l1.06-1.06a.75.75 0 0 1 1.06 0Z"/></svg>
+      <svg class="moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.6 1.2a.75.75 0 0 1 .7.98 5.5 5.5 0 0 0 6.7 7.03.75.75 0 0 1 .9.98A7 7 0 1 1 8.8 1.5a.75.75 0 0 1 .8-.3Z"/></svg>
+    </button>
+    <button class="menu-toggle" id="menuToggle" aria-label="Toggle navigation" aria-expanded="false" aria-controls="navLinks">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 3.75A.75.75 0 0 1 1.75 3h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 3.75Zm0 4.25A.75.75 0 0 1 1.75 7h12.5a.75.75 0 0 1 0 1.5H1.75A.75.75 0 0 1 1 8Zm0 4.25a.75.75 0 0 1 .75-.75h12.5a.75.75 0 0 1 0 1.5H1.75a.75.75 0 0 1-.75-.75Z"/></svg>
+    </button>
   </div>
 </header>
+<div class="nav-backdrop" id="navBackdrop"></div>
 
 <main id="top">
 
@@ -362,7 +530,7 @@
 <section class="hero">
   <div class="wrap hero-grid">
     <div>
-      <span class="version-pill"><b>New</b> v1.1.0 - power release</span>
+      <span class="version-pill"><b>New</b> v1.2.0 - design &amp; controls release</span>
       <h1>Find the process behind any port.<br><span class="grad">Kill it safely.</span></h1>
       <p class="lead">
         Linux Port Killer is a fast, zero-dependency GTK 3 desktop app that reads
@@ -512,7 +680,7 @@
       <div class="card">
         <div class="ico"><svg viewBox="0 0 16 16"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg></div>
         <h3>Advanced query syntax</h3>
-        <p>Search with field filters: <code>port:3000-4000 proto:tcp</code>, <code>user:ahmed</code>, <code>mem:&gt;100M</code>, <code>state:LISTEN</code>, <code>cmd:node</code> - all combined with AND.</p>
+        <p>Search with field filters: <code>port:3000-4000 proto:tcp</code>, <code>user:ahmed</code>, <code>mem:&gt;100M</code>, <code>state:LISTEN</code>, <code>cmd:node</code> - all combined with AND. Or compose tokens visually in the Query Builder.</p>
         <span class="tag">12 query fields</span>
       </div>
       <div class="card">
@@ -535,9 +703,27 @@
       </div>
       <div class="card">
         <div class="ico"><svg viewBox="0 0 16 16"><path d="M11.75 2.5a.75.75 0 0 0-1.06 1.06l2.22 2.22H5.75a3.75 3.75 0 1 0 0 7.5H8a.75.75 0 0 0 0-1.5H5.75a2.25 2.25 0 1 1 0-4.5h7.16l-2.22 2.22a.75.75 0 1 0 1.06 1.06l3.5-3.5a.75.75 0 0 0 0-1.06l-3.5-3.5Z"/></svg></div>
-        <h3>New actions, more formats</h3>
-        <p>Kill All Visible Ports, Markdown export, a Mine quick filter, Copy Endpoint, Copy as JSON, peer endpoint details, and shared confirmation flows.</p>
-        <span class="tag">v1.1.0 additions</span>
+        <h3>More actions, more formats</h3>
+        <p>Kill Port by Number, Kill History, HTML report export, Open in Browser, Copy rows as TSV, Copy all visible as JSON, and the existing Kill All Visible and Markdown export.</p>
+        <span class="tag">v1.2.0 additions</span>
+      </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 16 16"><path d="M2 4.75A.75.75 0 0 1 2.75 4h10.5a.75.75 0 0 1 0 1.5H2.75A.75.75 0 0 1 2 4.75Zm0 6.5a.75.75 0 0 1 .75-.75h10.5a.75.75 0 0 1 0 1.5H2.75a.75.75 0 0 1-.75-.75Z"/><path d="M6 2.5a2.25 2.25 0 1 0 0 4.5 2.25 2.25 0 0 0 0-4.5Zm0 1.5a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5ZM10 9a2.25 2.25 0 1 0 0 4.5A2.25 2.25 0 0 0 10 9Zm0 1.5a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Z"/></svg></div>
+        <h3>Settings hub &amp; explorers</h3>
+        <p>A four-page Settings hub (Ctrl+,), a searchable Feature Explorer (F1), a keyboard reference, a column chooser, and every preference persisted to settings.json.</p>
+        <span class="tag">Ctrl+, / F1</span>
+      </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 16 16"><path d="M4.5 1A2.5 2.5 0 0 0 2 3.5v9A2.5 2.5 0 0 0 4.5 15h7a2.5 2.5 0 0 0 2.5-2.5v-9A2.5 2.5 0 0 0 11.5 1h-7Zm0 1.5h7c.55 0 1 .45 1 1v9c0 .55-.45 1-1 1h-7c-.55 0-1-.45-1-1v-9c0-.55.45-1 1-1ZM7.25 12h1.5a.75.75 0 0 1 0 1.5h-1.5a.75.75 0 0 1 0-1.5Z"/></svg></div>
+        <h3>Responsive &amp; touch ready</h3>
+        <p>Header labels, telemetry items, and table columns collapse as the window narrows - down to a 340px-wide window - with kinetic scrolling for touchscreens and tablets.</p>
+        <span class="tag">Small screens welcome</span>
+      </div>
+      <div class="card">
+        <div class="ico"><svg viewBox="0 0 16 16"><path d="M8 0 9.6 5.4 15 7l-5.4 1.6L8 14 6.4 8.6 1 7l5.4-1.6L8 0Z"/></svg></div>
+        <h3>Silent refresh, no scrollbars</h3>
+        <p>Interface animations are off by default and rows update in place, so reloads never flash. Scroll chrome is hidden in both themes while wheel, touch, and keyboard scrolling keep working.</p>
+        <span class="tag">Zero visual noise</span>
       </div>
     </div>
   </div>
@@ -635,6 +821,11 @@
 <span class="c"># Machine-readable snapshot (same schema as the GUI export)</span>
 ./port-killer.sh --json --all &gt; ports.json
 
+<span class="c"># Other snapshot formats</span>
+./port-killer.sh --csv --tcp &gt; ports.csv
+./port-killer.sh --markdown &gt; ports.md
+./port-killer.sh --html &gt; report.html
+
 <span class="c"># Advanced query syntax</span>
 ./port-killer.sh --list --query='port:3000-4000 proto:tcp'
 
@@ -699,15 +890,15 @@
 
     <div class="tab-panel active" id="tab-appimage">
       <div class="code"><button class="copy">Copy</button><span class="c"># Universal - any x86_64 distribution</span>
-chmod +x Linux_Port_Killer-1.1.0-x86_64.AppImage
-./Linux_Port_Killer-1.1.0-x86_64.AppImage            <span class="c"># run directly</span>
-./Linux_Port_Killer-1.1.0-x86_64.AppImage <span class="b">--install</span>  <span class="c"># add to App Menu</span></div>
+chmod +x Linux_Port_Killer-1.2.0-x86_64.AppImage
+./Linux_Port_Killer-1.2.0-x86_64.AppImage            <span class="c"># run directly</span>
+./Linux_Port_Killer-1.2.0-x86_64.AppImage <span class="b">--install</span>  <span class="c"># add to App Menu</span></div>
       <p class="install-note">Grab the AppImage from the Releases page. It is a single portable file with zero system changes unless you ask for them.</p>
     </div>
 
     <div class="tab-panel" id="tab-deb">
       <div class="code"><button class="copy">Copy</button><span class="c"># Debian, Ubuntu, Zorin OS and derivatives</span>
-sudo apt install ./linux-port-killer_1.1.0_all.deb</div>
+sudo apt install ./linux-port-killer_1.2.0_all.deb</div>
       <p class="install-note">Installs /usr/bin/port-killer, the desktop launcher, AppStream metadata, and 48-512px icons.</p>
     </div>
 
@@ -742,6 +933,12 @@ chmod +x port-killer.sh install.sh
       <div class="shortcut"><span>Cycle White / Dark / Auto</span><kbd>Ctrl + T</kbd></div>
       <div class="shortcut"><span>Toggle Port Inspector</span><kbd>Ctrl + I</kbd></div>
       <div class="shortcut"><span>Select all visible</span><kbd>Ctrl + A</kbd></div>
+      <div class="shortcut"><span>Open Settings</span><kbd>Ctrl + ,</kbd></div>
+      <div class="shortcut"><span>Pause / resume refresh</span><kbd>Ctrl + P</kbd></div>
+      <div class="shortcut"><span>Open port in browser</span><kbd>Ctrl + B</kbd></div>
+      <div class="shortcut"><span>Kill port by number</span><kbd>Ctrl + K</kbd></div>
+      <div class="shortcut"><span>Feature Explorer</span><kbd>F1</kbd></div>
+      <div class="shortcut"><span>Cycle Ports / Apps / All</span><kbd>F6</kbd></div>
       <div class="shortcut"><span>Toggle highlighted checkboxes</span><kbd>Space</kbd></div>
       <div class="shortcut"><span>Open kill confirmation</span><kbd>Delete</kbd></div>
       <div class="shortcut"><span>Kill single row / toggle checkbox</span><kbd>Enter</kbd> <kbd>double-click</kbd></div>
@@ -813,6 +1010,86 @@ chmod +x port-killer.sh install.sh
   </div>
 </section>
 
+<!-- ======================= ABOUT ======================= -->
+<section id="about">
+  <div class="wrap">
+    <span class="eyebrow">About the project</span>
+    <h2>Small tool, deep engineering.</h2>
+    <p class="section-sub">
+      Linux Port Killer is an open-source, AGPL-3.0 project by Ahmed Bakr. It started as a single
+      Bash file that reads <code>/proc</code> and grew into a full GTK 3 desktop app with a
+      pure-logic Python core that is fully unit-testable without a display.
+    </p>
+    <div class="about-grid">
+      <div>
+        <h3 style="font-size:18px;margin-bottom:12px">Topics</h3>
+        <div class="topics">
+          <span class="topic">linux</span><span class="topic">gtk3</span><span class="topic">python</span><span class="topic">bash</span><span class="topic">port-manager</span><span class="topic">process-killer</span><span class="topic">tcp</span><span class="topic">udp</span><span class="topic">ipv6</span><span class="topic">procfs</span><span class="topic">networking</span><span class="topic">system-monitor</span><span class="topic">devops</span><span class="topic">cli</span><span class="topic">appimage</span><span class="topic">debian</span><span class="topic">flatpak</span><span class="topic">wayland</span><span class="topic">x11</span><span class="topic">desktop-application</span><span class="topic">opensource</span><span class="topic">agpl</span>
+        </div>
+
+        <h3 style="font-size:18px;margin:28px 0 12px">Tags &amp; releases</h3>
+        <div class="topics">
+          <span class="topic">v1.2.0</span><span class="topic">v1.1.0</span><span class="topic">v1.0.0</span><span class="topic">latest</span><span class="topic">stable</span>
+        </div>
+        <p style="color:var(--muted);font-size:14px;margin-top:16px">
+          Latest: <b style="color:var(--text)">1.2.0 - Design &amp; Controls</b> (2026-12-12).
+          See the <a href="#releases">release timeline</a> or the
+          <a href="https://github.com/Ahmedbakr78/port-killer/releases" target="_blank" rel="noopener">GitHub releases page</a>.
+        </p>
+      </div>
+      <div class="meta-card">
+        <div class="meta-row"><span>Author</span><b>Ahmed Bakr</b></div>
+        <div class="meta-row"><span>License</span><b>AGPL-3.0</b></div>
+        <div class="meta-row"><span>Platform</span><b>Linux - Wayland &amp; X11</b></div>
+        <div class="meta-row"><span>Built with</span><b>Bash + Python + GTK 3</b></div>
+        <div class="meta-row"><span>Dependencies</span><b>Zero pip packages</b></div>
+        <div class="meta-row"><span>Repository</span><b>Ahmedbakr78/port-killer</b></div>
+        <div class="meta-row"><span>Homepage</span><b>ahmedbakr78.github.io/port-killer</b></div>
+        <div class="meta-row"><span>Current version</span><b>1.2.0</b></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= RELEASES ======================= -->
+<section id="releases">
+  <div class="wrap">
+    <span class="eyebrow">Release history</span>
+    <h2>Every version, in order.</h2>
+    <p class="section-sub">
+      Artifacts are published on GitHub Releases as a universal AppImage and a Debian package.
+      The source is always the single <code>port-killer.sh</code> file.
+    </p>
+    <div class="release-list">
+      <div class="release">
+        <div><span class="ver">v1.2.0</span><div class="date">2026-12-12</div></div>
+        <div>
+          <h3>Design &amp; Controls</h3>
+          <p>Complete White/Dark restyle for every widget, invisible scrollbars, silent refresh, responsive layout down to 340px, Settings hub, searchable Feature Explorer, Query Builder, Kill History, Open in Browser, HTML export, CLI snapshot formats, and faster diff-based table updates.</p>
+          <div class="rel-tags"><span class="topic">AppImage</span><span class="topic">DEB</span><span class="topic">Flatpak manifest</span><span class="topic">Source</span></div>
+          <a class="rel-link" href="https://github.com/Ahmedbakr78/port-killer/releases" target="_blank" rel="noopener">Download from GitHub Releases</a>
+        </div>
+      </div>
+      <div class="release">
+        <div><span class="ver">v1.1.0</span><div class="date">2026-12-10</div></div>
+        <div>
+          <h3>Power</h3>
+          <p>Advanced query syntax with ranges and comparators, headless CLI modes (<code>--list</code>, <code>--json</code>, <code>--kill-port</code>), TCP connection testing, new-port badges, Kill All Visible, Markdown export, Mine quick filter, peer endpoint details, and shared pure-logic test coverage.</p>
+          <div class="rel-tags"><span class="topic">AppImage</span><span class="topic">DEB</span><span class="topic">Source</span></div>
+        </div>
+      </div>
+      <div class="release">
+        <div><span class="ver">v1.0.0</span><div class="date">2026-12-09</div></div>
+        <div>
+          <h3>Initial release</h3>
+          <p>Pure <code>/proc</code> socket sampling, port-to-process mapping, Ports/Apps/All views, checkbox multi-selector, White/Dark/Auto themes, kill tree, pause/resume, renice, Inspector, CSV/JSON export, Zenity fallback, and AppImage/DEB packaging.</p>
+          <div class="rel-tags"><span class="topic">AppImage</span><span class="topic">DEB</span><span class="topic">Source</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ======================= FAQ ======================= -->
 <section id="faq">
   <div class="wrap">
@@ -848,6 +1125,10 @@ chmod +x port-killer.sh install.sh
         <p>The GUI needs a graphical display (Wayland or X11). Inside containers you only see the container's PID namespace. The Zenity fallback covers minimal desktops.</p>
       </details>
       <details>
+        <summary>Does it run on mobile?</summary>
+        <p>Linux Port Killer is a Linux desktop app built on GTK 3, so it runs on desktops, laptops, and Linux tablets - not on Android or iOS. Its layout is responsive down to a 340px-wide window with touch-friendly kinetic scrolling, and this documentation site works on any phone browser.</p>
+      </details>
+      <details>
         <summary>Can I use it from scripts without a GUI?</summary>
         <p>Yes. <code>--list</code>, <code>--json</code>, and <code>--kill-port=PORT --yes</code> run headless with the same parser and safety checks. See the CLI section above or <code>docs/USAGE.md</code>.</p>
       </details>
@@ -871,12 +1152,17 @@ chmod +x port-killer.sh install.sh
           <li><a href="#views">Views</a></li>
           <li><a href="#safety">Safety model</a></li>
           <li><a href="#compare">Comparison</a></li>
+          <li><a href="#about">About &amp; topics</a></li>
+          <li><a href="#releases">Releases</a></li>
         </ul>
       </div>
       <div>
         <h4>Documentation</h4>
         <ul>
           <li><a href="USAGE.md">Usage guide</a></li>
+          <li><a href="FEATURES.md">Feature catalog</a></li>
+          <li><a href="DESIGN.md">Design system</a></li>
+          <li><a href="RELEASES.md">Release notes</a></li>
           <li><a href="ARCHITECTURE.md">Architecture</a></li>
           <li><a href="SAFETY.md">Safety &amp; security</a></li>
           <li><a href="PACKAGING.md">Packaging</a></li>
@@ -895,7 +1181,7 @@ chmod +x port-killer.sh install.sh
       </div>
     </div>
     <div class="foot-bottom">
-      <span>Linux Port Killer v1.1.0 - Licensed AGPL-3.0. Built for Wayland and X11 desktops.</span>
+      <span>Linux Port Killer v1.2.0 - Licensed AGPL-3.0. Built for Wayland and X11 desktops.</span>
       <span>Pure /proc telemetry. No analytics. No network calls.</span>
     </div>
   </div>
@@ -923,13 +1209,39 @@ chmod +x port-killer.sh install.sh
     });
   });
 
-  // Mobile menu
+  // Mobile menu drawer
   var toggle = document.getElementById('menuToggle');
   var links = document.getElementById('navLinks');
+  var backdrop = document.getElementById('navBackdrop');
+  function setMenu(open) {
+    if (!links) return;
+    links.classList.toggle('open', open);
+    document.body.classList.toggle('nav-open', open);
+    if (backdrop) backdrop.classList.toggle('show', open);
+    if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
   if (toggle && links) {
-    toggle.addEventListener('click', function () { links.classList.toggle('open'); });
+    toggle.addEventListener('click', function () { setMenu(!links.classList.contains('open')); });
     links.querySelectorAll('a').forEach(function (a) {
-      a.addEventListener('click', function () { links.classList.remove('open'); });
+      a.addEventListener('click', function () { setMenu(false); });
+    });
+    if (backdrop) backdrop.addEventListener('click', function () { setMenu(false); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setMenu(false); });
+    window.addEventListener('resize', function () { if (window.innerWidth > 1020) setMenu(false); });
+  }
+
+  // Light / dark theme toggle
+  var themeToggle = document.getElementById('themeToggle');
+  function applyTheme(name) {
+    document.documentElement.setAttribute('data-theme', name);
+    try { localStorage.setItem('pk-theme', name); } catch (e) {}
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', name === 'light' ? '#f6f8fc' : '#0b1220');
+  }
+  if (themeToggle) {
+    themeToggle.addEventListener('click', function () {
+      var current = document.documentElement.getAttribute('data-theme') || 'dark';
+      applyTheme(current === 'light' ? 'dark' : 'light');
     });
   }
 </script>

@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-and-package:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            python3-gi gir1.2-gtk-3.0 python3-cairo zenity xvfb iproute2 \
+            shellcheck desktop-file-utils appstream imagemagick dpkg-dev
+
+      - name: Run ShellCheck and Bash syntax checks
+        run: |
+          bash -n port-killer.sh install.sh packaging/build-appimage.sh packaging/build-deb.sh
+          shellcheck -S warning port-killer.sh install.sh packaging/build-appimage.sh packaging/build-deb.sh
+
+      - name: Validate Desktop & AppStream metadata
+        run: |
+          desktop-file-validate packaging/io.github.ahmedbakr78.PortKiller.desktop
+          appstreamcli validate --no-net packaging/io.github.ahmedbakr78.PortKiller.metainfo.xml
+
+      - name: Run test suite under Xvfb
+        run: |
+          xvfb-run -a python3 -m unittest discover -s tests -v
+
+      - name: Build DEB package
+        run: |
+          ./packaging/build-deb.sh
+          dpkg-deb --info dist/linux-port-killer_*_all.deb

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Linux Port Killer v1.1.0 - Fast GUI Port Manager & Safe Process Killer
+# Linux Port Killer v1.2.0 - Fast GUI Port Manager & Safe Process Killer
 # Maps listening TCP/UDP sockets from /proc to owning processes, with GTK 3
 # views, White & Dark themes, checkbox multi-selector, kill tree, pause/resume,
-# renice, inspector, CSV/JSON export, and mandatory kill confirmation.
+# renice, inspector, CSV/JSON/Markdown/HTML export, settings hub, feature
+# explorer, responsive layout, and mandatory kill confirmation.
 # Falls back to a Zenity checklist on systems without python3-gi.
 
 set -u
 
-APP_VERSION="1.1.0"
+APP_VERSION="1.2.0"
 SCRIPT_PATH="$(readlink -f -- "${BASH_SOURCE[0]}")"
 
 usage() {
@@ -26,6 +27,9 @@ Options:
   --query=TEXT           Pre-fill the search box with an advanced query
   --list                 Print a table of matching ports to stdout and exit
   --json                 Print matching ports as JSON to stdout and exit
+  --csv                  Print matching ports as CSV to stdout and exit
+  --markdown             Print matching ports as a Markdown table and exit
+  --html                 Print matching ports as an HTML report and exit
   --kill-port=PORT       Kill the process(es) listening on PORT (headless)
   --force                With --kill-port: send SIGKILL instead of SIGTERM
   --yes                  With --kill-port: skip the interactive prompt
@@ -155,6 +159,15 @@ for arg in "$@"; do
             ;;
         --json)
             CLI_MODE="json"
+            ;;
+        --csv)
+            CLI_MODE="csv"
+            ;;
+        --markdown|--md)
+            CLI_MODE="md"
+            ;;
+        --html)
+            CLI_MODE="html"
             ;;
         --kill-port=*)
             CLI_MODE="kill"
@@ -372,6 +385,7 @@ run_zenity_fallback() {
 run_python_app() {
     exec python3 - "$@" <<'PYEOF'
 import csv
+import html as html_mod
 import json
 import os
 import pwd
@@ -385,7 +399,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Deque, Dict, List, Optional, Sequence, Set, Tuple
 
-APP_VERSION = os.environ.get("PORT_KILLER_VERSION", "1.1.0")
+APP_VERSION = os.environ.get("PORT_KILLER_VERSION", "1.2.0")
 XDG_CONFIG_HOME = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
 CONFIG_DIR = os.path.join(XDG_CONFIG_HOME, "port-killer")
 SETTINGS_PATH = os.path.join(CONFIG_DIR, "settings.json")
@@ -621,6 +635,14 @@ def endpoint_text(addr: str, port: int) -> str:
     return f"{host}:{port}"
 
 
+def browser_url(port: int, service: str = "") -> str:
+    """Best-effort local web URL for a listening TCP port."""
+    if port <= 0:
+        return ""
+    scheme = "https" if (service.startswith("https") or port in (443, 8443)) else "http"
+    return f"{scheme}://localhost:{port}/"
+
+
 def probe_tcp_port(host: str, port: int, timeout: float = 0.35) -> Tuple[bool, float, str]:
     """Attempt a short TCP connection to host:port. Returns (ok, elapsed_ms, error)."""
     start = time.monotonic()
@@ -668,15 +690,25 @@ def send_signal_to_pids(
     return sent, errors
 
 
+DEFAULT_SETTINGS: Dict[str, object] = {
+    "theme": "system",
+    "view": "ports",
+    "refresh_sec": 3,
+    "inspector": False,
+    "telemetry": True,
+    "notify_kill": True,
+    "notify_new": False,
+    "highlight_new": True,
+    "animations": False,
+    "show_icons": True,
+    "throttle_unfocused": True,
+    "survivor_check": True,
+    "columns": {},
+}
+
+
 def load_settings() -> Dict[str, object]:
-    defaults: Dict[str, object] = {
-        "theme": "system",
-        "view": "ports",
-        "refresh_sec": 3,
-        "inspector": False,
-        "telemetry": True,
-        "notify_kill": True,
-    }
+    defaults: Dict[str, object] = dict(DEFAULT_SETTINGS)
     try:
         with open(SETTINGS_PATH, "r", encoding="utf-8") as fh:
             data = json.load(fh)
@@ -989,19 +1021,19 @@ class PortScanner:
 
             if pid != self.self_pid:
                 try:
-                    fd_dir = f"/proc/{pid}/fd"
-                    for fd in os.listdir(fd_dir):
-                        try:
-                            target = os.readlink(os.path.join(fd_dir, fd))
-                        except OSError:
-                            continue
-                        if target.startswith("socket:["):
+                    with os.scandir(f"/proc/{pid}/fd") as fd_entries:
+                        for fd_entry in fd_entries:
                             try:
-                                inode = int(target[8:-1])
-                            except ValueError:
+                                target = os.readlink(fd_entry.path)
+                            except OSError:
                                 continue
-                            inode_owners.setdefault(inode, []).append(pid)
-                except (FileNotFoundError, ProcessLookupError, PermissionError):
+                            if target.startswith("socket:["):
+                                try:
+                                    inode = int(target[8:-1])
+                                except ValueError:
+                                    continue
+                                inode_owners.setdefault(inode, []).append(pid)
+                except (FileNotFoundError, ProcessLookupError, PermissionError, OSError):
                     pass
 
             ppid_map[pid] = ppid
@@ -1495,6 +1527,60 @@ def rows_to_markdown(rows: Sequence[PortRow]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def rows_to_html(rows: Sequence[PortRow], title: str = "Port Killer Snapshot") -> str:
+    """Render visible rows as a self-contained, responsive HTML report."""
+    head = "".join(f"<th>{html_mod.escape(h)}</th>" for h in CSV_HEADER)
+    body: List[str] = []
+    for row in rows_to_csv_matrix(rows)[1:]:
+        cells = "".join(f"<td>{html_mod.escape(str(v))}</td>" for v in row)
+        body.append(f"<tr>{cells}</tr>")
+    generated = time.strftime("%Y-%m-%d %H:%M:%S")
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html_mod.escape(title)}</title>
+<style>
+  :root {{ color-scheme: light dark; --bg:#f8fafc; --card:#ffffff; --text:#0f172a; --muted:#64748b; --line:#dbe3ee; --accent:#2563eb; }}
+  @media (prefers-color-scheme: dark) {{ :root {{ --bg:#0b1020; --card:#121a2b; --text:#e8eef8; --muted:#93a3bc; --line:#26334d; --accent:#60a5fa; }} }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin:0; padding:28px 18px 56px; background:var(--bg); color:var(--text); font-family:'Inter','Segoe UI','Ubuntu',system-ui,sans-serif; }}
+  .wrap {{ max-width:1280px; margin:0 auto; }}
+  h1 {{ font-size:clamp(22px,3vw,32px); margin:0 0 4px; letter-spacing:-.02em; }}
+  .meta {{ color:var(--muted); font-size:13px; margin-bottom:22px; }}
+  .meta b {{ color:var(--accent); }}
+  .table-box {{ background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:auto; scrollbar-width:none; }}
+  .table-box::-webkit-scrollbar {{ display:none; }}
+  table {{ width:100%; border-collapse:collapse; font-size:12.5px; min-width:900px; }}
+  th {{ text-align:left; position:sticky; top:0; background:var(--card); color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.06em; padding:12px 14px; border-bottom:1px solid var(--line); white-space:nowrap; }}
+  td {{ padding:10px 14px; border-bottom:1px solid var(--line); white-space:nowrap; max-width:340px; overflow:hidden; text-overflow:ellipsis; font-family:'JetBrains Mono','Fira Code',Consolas,monospace; font-size:11.5px; }}
+  tr:last-child td {{ border-bottom:0; }}
+  tr:nth-child(even) td {{ background:rgba(127,127,127,.045); }}
+  tr:hover td {{ background:rgba(37,99,235,.08); }}
+  td:first-child {{ color:var(--accent); font-weight:700; }}
+  footer {{ margin-top:18px; color:var(--muted); font-size:12px; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>{html_mod.escape(title)}</h1>
+  <p class="meta"><b>{len(rows)}</b> row(s) - generated {html_mod.escape(generated)} by Linux Port Killer</p>
+  <div class="table-box">
+    <table>
+      <thead><tr>{head}</tr></thead>
+      <tbody>
+        {''.join(body)}
+      </tbody>
+    </table>
+  </div>
+  <footer>Snapshot from /proc. No analytics, no network calls.</footer>
+</div>
+</body>
+</html>
+"""
+
+
 def _cli_query() -> str:
     query = os.environ.get("PORT_KILLER_QUERY", "").strip()
     port = os.environ.get("PORT_KILLER_START_PORT", "").strip()
@@ -1548,6 +1634,26 @@ def run_cli_json() -> int:
     rows = collect_cli_rows(PortScanner())
     json.dump(rows_to_json_payload(rows), sys.stdout, indent=2)
     print()
+    return 0
+
+
+def run_cli_csv() -> int:
+    rows = collect_cli_rows(PortScanner())
+    writer = csv.writer(sys.stdout)
+    for line in rows_to_csv_matrix(rows):
+        writer.writerow(line)
+    return 0
+
+
+def run_cli_markdown() -> int:
+    rows = collect_cli_rows(PortScanner())
+    sys.stdout.write(rows_to_markdown(rows))
+    return 0
+
+
+def run_cli_html() -> int:
+    rows = collect_cli_rows(PortScanner())
+    sys.stdout.write(rows_to_html(rows))
     return 0
 
 
@@ -1621,6 +1727,12 @@ def cli_main() -> int:
         return run_cli_list()
     if mode == "json":
         return run_cli_json()
+    if mode == "csv":
+        return run_cli_csv()
+    if mode == "md":
+        return run_cli_markdown()
+    if mode == "html":
+        return run_cli_html()
     if mode == "kill":
         return run_cli_kill()
     return -1
@@ -1656,106 +1768,265 @@ except Exception:
     HAS_TRAY = False
 
 LIGHT_CSS = b"""
-window, dialog, messagedialog {
-    background-color: #f8fafc;
+/* ============================================================
+   Linux Port Killer - Light palette ("White" theme)
+   Slate/azure on paper white. Flat, rounded, high contrast.
+   Scrollbars are intentionally invisible (wheel/keys still scroll).
+   ============================================================ */
+
+window, dialog, messagedialog, .background {
+    background-color: #f6f8fc;
     color: #0f172a;
 }
+
 headerbar {
     background-color: #ffffff;
     background-image: none;
     color: #0f172a;
-    border-bottom: 1px solid #cbd5e1;
+    border-bottom: 1px solid #dbe3ee;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    min-height: 46px;
+    padding: 4px 8px;
 }
-headerbar .title { color: #0f172a; font-weight: bold; }
-headerbar .subtitle { color: #64748b; }
+headerbar:backdrop { background-color: #f8fafc; color: #64748b; }
+headerbar .title { color: #0f172a; font-weight: 700; font-size: 14px; }
+headerbar .subtitle { color: #64748b; font-size: 11px; }
+
+button {
+    background-color: #ffffff;
+    background-image: none;
+    color: #1e293b;
+    border: 1px solid #d5deea;
+    border-radius: 8px;
+    box-shadow: none;
+    padding: 4px 10px;
+}
+button:hover { background-color: #f1f5fb; border-color: #c2cede; }
+button:active, button:checked { background-color: #e8eefb; border-color: #9db4d8; }
+button:disabled { background-color: #f2f5f9; color: #94a3b8; border-color: #e2e8f0; }
+button:focus { border-color: #2563eb; }
+button.flat { background-color: transparent; border-color: transparent; }
+button.flat:hover { background-color: #eef3fa; }
+
 headerbar button, .toolbar-box button, actionbar button {
     background-color: #ffffff;
     background-image: none;
-    color: #0f172a;
-    border: 1px solid #cbd5e1;
+    color: #1e293b;
+    border: 1px solid #d5deea;
+    border-radius: 8px;
+    box-shadow: none;
 }
-headerbar button:hover, .toolbar-box button:hover, actionbar button:hover {
-    background-color: #f1f5f9;
+headerbar button:hover, .toolbar-box button:hover, actionbar button:hover { background-color: #f1f5fb; }
+headerbar button.titlebutton {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    color: #475569;
+    padding: 0;
+    min-width: 26px;
+    min-height: 26px;
+    border-radius: 7px;
 }
-headerbar button:checked, .toolbar-box button:checked, .linked > button:checked {
+headerbar button.titlebutton:hover { background-color: rgba(71, 85, 105, 0.14); }
+headerbar button.titlebutton.close:hover { background-color: #dc2626; color: #ffffff; }
+headerbar button:active, headerbar button:checked,
+.toolbar-box button:active, .toolbar-box button:checked,
+actionbar button:active, actionbar button:checked {
     background-color: #2563eb;
     color: #ffffff;
     border-color: #1d4ed8;
 }
+
+.linked > button, .linked > radio, .linked > check {
+    border-radius: 0px;
+    border-left-width: 0;
+    margin-left: 0;
+}
+.linked > button:first-child, .linked > radio:first-child, .linked > check:first-child {
+    border-top-left-radius: 8px;
+    border-bottom-left-radius: 8px;
+    border-left-width: 1px;
+}
+.linked > button:last-child, .linked > radio:last-child, .linked > check:last-child {
+    border-top-right-radius: 8px;
+    border-bottom-right-radius: 8px;
+}
+
+.mode-chip, .theme-chip, .qf-chip {
+    background-color: #ffffff;
+    background-image: none;
+    color: #334155;
+    border: 1px solid #d5deea;
+    min-height: 22px;
+    padding: 4px 10px;
+}
+.mode-chip:hover, .theme-chip:hover, .qf-chip:hover { background-color: #f1f5fb; }
+.mode-chip:checked, .theme-chip:checked, .qf-chip:checked {
+    background-color: #2563eb;
+    color: #ffffff;
+    border-color: #1d4ed8;
+}
+.mode-chip:checked:hover, .theme-chip:checked:hover, .qf-chip:checked:hover {
+    background-color: #1d4ed8;
+}
+
 .telemetry-bar {
-    background-color: #eef2f7;
-    border-bottom: 1px solid #cbd5e1;
+    background-color: #eef2f8;
+    border-bottom: 1px solid #dbe3ee;
     padding: 6px 12px;
 }
-.telemetry-label { color: #1e293b; font-size: 12px; }
+.telemetry-label { color: #334155; font-size: 12px; font-weight: 600; }
+.telemetry-icon { color: #64748b; }
+
 .toolbar-box {
-    background-color: #f8fafc;
+    background-color: #f8fafd;
     border-bottom: 1px solid #e2e8f0;
+    padding: 6px 10px;
 }
+
 entry {
     background-color: #ffffff;
     background-image: none;
     color: #0f172a;
     border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 5px 9px;
+    box-shadow: none;
 }
+entry:focus { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.16); }
+entry:disabled { background-color: #f2f5f9; color: #94a3b8; }
+entry selection { background-color: #2563eb; color: #ffffff; }
+entry.search { border-radius: 8px; }
+
+combobox button, combobox button.combo {
+    background-color: #ffffff;
+    background-image: none;
+    color: #1e293b;
+    border: 1px solid #d5deea;
+    border-radius: 8px;
+    box-shadow: none;
+}
+combobox arrow { color: #64748b; }
+combobox window.popup, combobox menu {
+    background-color: #ffffff;
+    border: 1px solid #dbe3ee;
+}
+
+spinbutton {
+    background-color: #ffffff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+}
+spinbutton entry { border: none; box-shadow: none; }
+
 treeview.view {
     background-color: #ffffff;
     color: #0f172a;
 }
-treeview.view:selected {
+treeview.view:hover { background-color: #f1f6ff; }
+treeview.view:selected, treeview.view:selected:focus {
     background-color: #2563eb;
     color: #ffffff;
 }
+treeview.view:selected:backdrop { background-color: #93b4ea; color: #ffffff; }
 treeview.view header button {
-    background-color: #f1f5f9;
+    background-color: #eef2f8;
     background-image: none;
     color: #334155;
-    border-bottom: 1px solid #cbd5e1;
+    border: none;
+    border-bottom: 1px solid #d3dce8;
     border-right: 1px solid #e2e8f0;
+    border-radius: 0px;
+    padding: 5px 8px;
+    font-weight: 700;
+    font-size: 12px;
+    box-shadow: none;
 }
+treeview.view header button:hover { background-color: #e2e9f4; }
+treeview.view header button:active { background-color: #d7e1ef; }
+
 .inspector-card {
-    background-color: #f1f5f9;
-    border-top: 1px solid #cbd5e1;
+    background-color: #eef2f8;
+    border-top: 1px solid #d3dce8;
     padding: 8px 12px;
 }
-.inspector-title { color: #0f172a; font-weight: bold; }
-.inspector-meta { color: #475569; }
+.inspector-title { color: #0f172a; font-weight: 700; }
+.inspector-meta { color: #475569; font-size: 12px; }
+
 actionbar, actionbar > revealer > box {
     background-color: #ffffff;
     background-image: none;
     color: #0f172a;
-    border-top: 1px solid #cbd5e1;
+    border-top: 1px solid #dbe3ee;
+    padding: 4px 8px;
 }
-popover, popover.background, menu, menuitem {
+
+popover, popover.background {
     background-color: #ffffff;
     color: #0f172a;
+    border: 1px solid #dbe3ee;
+    border-radius: 10px;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
 }
-menuitem:hover {
-    background-color: #dbeafe;
-    color: #1e3a8a;
+popover.background > contents {
+    background-color: #ffffff;
+    border: 1px solid #dbe3ee;
+    border-radius: 10px;
 }
+menu, .menu {
+    background-color: #ffffff;
+    color: #0f172a;
+    border: 1px solid #dbe3ee;
+    border-radius: 10px;
+    padding: 4px;
+}
+menuitem {
+    color: #1e293b;
+    padding: 5px 8px;
+    border-radius: 6px;
+}
+menuitem:hover { background-color: #dbeafe; color: #1e3a8a; }
+menuitem:disabled { color: #94a3b8; }
+menu separator, popover separator, .menu separator { background-color: #e2e8f0; min-height: 1px; }
+
+modelbutton {
+    color: #1e293b;
+    padding: 6px 10px;
+    border-radius: 7px;
+    min-height: 24px;
+}
+modelbutton:hover { background-color: #eef4fd; }
+modelbutton:disabled { color: #94a3b8; }
+
+tooltip, tooltip.background {
+    background-color: #0f172a;
+    color: #f8fafc;
+    border: 1px solid #1e293b;
+    border-radius: 7px;
+    padding: 4px 8px;
+}
+tooltip label { color: #f8fafc; font-size: 12px; }
+
 button.destructive-action {
     background-color: #dc2626;
     background-image: none;
     color: #ffffff;
     border-color: #b91c1c;
 }
-button.destructive-action:hover {
-    background-color: #b91c1c;
-}
-button.destructive-action:disabled {
-    background-color: #fecaca;
-    color: #ffffff;
-    border-color: #fca5a5;
-}
+button.destructive-action:hover { background-color: #b91c1c; }
+button.destructive-action:disabled { background-color: #fecaca; color: #ffffff; border-color: #fca5a5; }
 button.suggested-action {
     background-color: #2563eb;
     background-image: none;
     color: #ffffff;
     border-color: #1d4ed8;
 }
+button.suggested-action:hover { background-color: #1d4ed8; }
+
 progressbar trough {
-    background-color: #cbd5e1;
+    background-color: #dbe3ee;
     min-height: 7px;
     border-radius: 4px;
 }
@@ -1764,109 +2035,354 @@ progressbar progress {
     min-height: 7px;
     border-radius: 4px;
 }
+progressbar text { color: #475569; font-size: 11px; }
+
+notebook > header {
+    background-color: #eef2f8;
+    border-color: #dbe3ee;
+}
+notebook > header > tabs > tab {
+    padding: 7px 14px;
+    color: #475569;
+    border: none;
+    border-radius: 8px 8px 0 0;
+    font-weight: 600;
+}
+notebook > header > tabs > tab:hover { background-color: #e2e9f4; color: #0f172a; }
+notebook > header > tabs > tab:checked {
+    background-color: #ffffff;
+    color: #0f172a;
+    border-bottom: 2px solid #2563eb;
+}
+notebook stack, notebook {
+    background-color: #f6f8fc;
+    color: #0f172a;
+}
+
+check, radio { min-width: 16px; min-height: 16px; }
+check:checked, radio:checked {
+    background-color: #2563eb;
+    border-color: #1d4ed8;
+    color: #ffffff;
+}
+switch {
+    border-radius: 999px;
+    background-color: #cbd5e1;
+    border: 1px solid #b6c2d3;
+}
+switch:checked { background-color: #2563eb; border-color: #1d4ed8; }
+switch slider {
+    border-radius: 999px;
+    background-color: #ffffff;
+    border: 1px solid #cbd5e1;
+}
+
+separator { background-color: #dbe3ee; min-width: 1px; min-height: 1px; }
+scale trough { background-color: #dbe3ee; border-radius: 4px; }
+scale highlight { background-color: #2563eb; border-radius: 4px; }
+scale slider { background-color: #ffffff; border: 1px solid #94a3b8; border-radius: 999px; }
+
+.pill {
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 11px;
+    font-weight: 700;
+    background-color: #e2e8f0;
+    color: #334155;
+}
+.dim-label { color: #64748b; }
+.mono { font-family: monospace; font-size: 11px; }
+.section-title { font-weight: 700; font-size: 12px; color: #475569; }
+
+.feature-row { padding: 8px 4px; border-bottom: 1px solid #e6ecf4; }
+.feature-title { font-weight: 700; color: #0f172a; font-size: 13px; }
+.feature-desc { color: #64748b; font-size: 12px; }
+.feature-cat { font-weight: 800; color: #2563eb; font-size: 11px; }
+.history-row { padding: 6px 4px; border-bottom: 1px solid #e6ecf4; color: #475569; }
+
+/* Invisible scrollbars: keep scrolling, lose the chrome. */
+scrollbar {
+    background-color: transparent;
+    border: none;
+    opacity: 0;
+    min-width: 0px;
+    min-height: 0px;
+}
+scrollbar.vertical { min-width: 0px; }
+scrollbar.horizontal { min-height: 0px; }
+scrollbar trough { background-color: transparent; border: none; }
+scrollbar slider {
+    background-color: transparent;
+    border: none;
+    min-width: 0px;
+    min-height: 0px;
+    margin: 0;
+}
+scrollbar button { min-width: 0px; min-height: 0px; padding: 0; border: none; }
+
+scrolledwindow undershoot, scrolledwindow overshoot { background-image: none; }
 """
 
 DARK_CSS = b"""
-window, dialog, messagedialog {
-    background-color: #0d1117;
-    color: #f0f6fc;
+/* ============================================================
+   Linux Port Killer - Dark palette ("Obsidian" theme)
+   Deep navy surfaces with azure accents and soft borders.
+   Scrollbars are intentionally invisible (wheel/keys still scroll).
+   ============================================================ */
+
+window, dialog, messagedialog, .background {
+    background-color: #0b1020;
+    color: #e8eef8;
 }
+
 headerbar {
-    background-color: #161b22;
+    background-color: #121a2b;
     background-image: none;
-    color: #f0f6fc;
-    border-bottom: 1px solid #30363d;
+    color: #e8eef8;
+    border-bottom: 1px solid #26334d;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    min-height: 46px;
+    padding: 4px 8px;
 }
-headerbar .title { color: #f0f6fc; font-weight: bold; }
-headerbar .subtitle { color: #8b949e; }
+headerbar:backdrop { background-color: #0f1626; color: #93a3bc; }
+headerbar .title { color: #f1f5fb; font-weight: 700; font-size: 14px; }
+headerbar .subtitle { color: #93a3bc; font-size: 11px; }
+
+button {
+    background-color: #172136;
+    background-image: none;
+    color: #dbe5f3;
+    border: 1px solid #2b3a57;
+    border-radius: 8px;
+    box-shadow: none;
+    padding: 4px 10px;
+}
+button:hover { background-color: #1e2b45; border-color: #3a4d70; }
+button:active, button:checked { background-color: #233655; border-color: #4a6490; }
+button:disabled { background-color: #121a2b; color: #66758f; border-color: #1f2a40; }
+button:focus { border-color: #3b82f6; }
+button.flat { background-color: transparent; border-color: transparent; }
+button.flat:hover { background-color: #172136; }
+
 headerbar button, .toolbar-box button, actionbar button {
-    background-color: #21262d;
+    background-color: #172136;
     background-image: none;
-    color: #f0f6fc;
-    border: 1px solid #30363d;
+    color: #dbe5f3;
+    border: 1px solid #2b3a57;
+    border-radius: 8px;
+    box-shadow: none;
 }
-headerbar button:hover, .toolbar-box button:hover, actionbar button:hover {
-    background-color: #30363d;
+headerbar button:hover, .toolbar-box button:hover, actionbar button:hover { background-color: #1e2b45; }
+headerbar button.titlebutton {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    color: #93a3bc;
+    padding: 0;
+    min-width: 26px;
+    min-height: 26px;
+    border-radius: 7px;
 }
-headerbar button:checked, .toolbar-box button:checked, .linked > button:checked {
+headerbar button.titlebutton:hover { background-color: rgba(147, 163, 188, 0.18); }
+headerbar button.titlebutton.close:hover { background-color: #da3633; color: #ffffff; }
+headerbar button:active, headerbar button:checked,
+.toolbar-box button:active, .toolbar-box button:checked,
+actionbar button:active, actionbar button:checked {
     background-color: #1f6feb;
     color: #ffffff;
     border-color: #388bfd;
 }
+
+.linked > button, .linked > radio, .linked > check {
+    border-radius: 0px;
+    border-left-width: 0;
+    margin-left: 0;
+}
+.linked > button:first-child, .linked > radio:first-child, .linked > check:first-child {
+    border-top-left-radius: 8px;
+    border-bottom-left-radius: 8px;
+    border-left-width: 1px;
+}
+.linked > button:last-child, .linked > radio:last-child, .linked > check:last-child {
+    border-top-right-radius: 8px;
+    border-bottom-right-radius: 8px;
+}
+
+.mode-chip, .theme-chip, .qf-chip {
+    background-color: #172136;
+    background-image: none;
+    color: #c3d0e2;
+    border: 1px solid #2b3a57;
+    min-height: 22px;
+    padding: 4px 10px;
+}
+.mode-chip:hover, .theme-chip:hover, .qf-chip:hover { background-color: #1e2b45; }
+.mode-chip:checked, .theme-chip:checked, .qf-chip:checked {
+    background-color: #1f6feb;
+    color: #ffffff;
+    border-color: #388bfd;
+}
+.mode-chip:checked:hover, .theme-chip:checked:hover, .qf-chip:checked:hover {
+    background-color: #388bfd;
+}
+
 .telemetry-bar {
-    background-color: #121822;
-    border-bottom: 1px solid #30363d;
+    background-color: #0f1626;
+    border-bottom: 1px solid #26334d;
     padding: 6px 12px;
 }
-.telemetry-label { color: #c9d1d9; font-size: 12px; }
+.telemetry-label { color: #c3d0e2; font-size: 12px; font-weight: 600; }
+.telemetry-icon { color: #7d8faa; }
+
 .toolbar-box {
-    background-color: #0d1117;
-    border-bottom: 1px solid #21262d;
+    background-color: #0e1524;
+    border-bottom: 1px solid #1c2739;
+    padding: 6px 10px;
 }
+
 entry {
-    background-color: #161b22;
+    background-color: #121a2b;
     background-image: none;
-    color: #f0f6fc;
-    border: 1px solid #30363d;
+    color: #e8eef8;
+    border: 1px solid #2b3a57;
+    border-radius: 8px;
+    padding: 5px 9px;
+    box-shadow: none;
 }
+entry:focus { border-color: #3b82f6; box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.22); }
+entry:disabled { background-color: #0e1524; color: #66758f; }
+entry selection { background-color: #1f6feb; color: #ffffff; }
+entry.search { border-radius: 8px; }
+
+combobox button, combobox button.combo {
+    background-color: #172136;
+    background-image: none;
+    color: #dbe5f3;
+    border: 1px solid #2b3a57;
+    border-radius: 8px;
+    box-shadow: none;
+}
+combobox arrow { color: #93a3bc; }
+combobox window.popup, combobox menu {
+    background-color: #121a2b;
+    border: 1px solid #26334d;
+}
+
+spinbutton {
+    background-color: #121a2b;
+    color: #e8eef8;
+    border: 1px solid #2b3a57;
+    border-radius: 8px;
+}
+spinbutton entry { border: none; box-shadow: none; }
+
 treeview.view {
-    background-color: #0d1117;
-    color: #e6edf3;
+    background-color: #0b1020;
+    color: #dbe5f3;
 }
-treeview.view:selected {
+treeview.view:hover { background-color: #131c2f; }
+treeview.view:selected, treeview.view:selected:focus {
     background-color: #1f6feb;
     color: #ffffff;
 }
+treeview.view:selected:backdrop { background-color: #2b4a78; color: #ffffff; }
 treeview.view header button {
-    background-color: #161b22;
+    background-color: #121a2b;
     background-image: none;
-    color: #8b949e;
-    border-bottom: 1px solid #30363d;
-    border-right: 1px solid #21262d;
+    color: #93a3bc;
+    border: none;
+    border-bottom: 1px solid #26334d;
+    border-right: 1px solid #1c2739;
+    border-radius: 0px;
+    padding: 5px 8px;
+    font-weight: 700;
+    font-size: 12px;
+    box-shadow: none;
 }
+treeview.view header button:hover { background-color: #1a2438; }
+treeview.view header button:active { background-color: #22304a; }
+
 .inspector-card {
-    background-color: #161b22;
-    border-top: 1px solid #30363d;
+    background-color: #121a2b;
+    border-top: 1px solid #26334d;
     padding: 8px 12px;
 }
-.inspector-title { color: #f0f6fc; font-weight: bold; }
-.inspector-meta { color: #8b949e; }
+.inspector-title { color: #f1f5fb; font-weight: 700; }
+.inspector-meta { color: #93a3bc; font-size: 12px; }
+
 actionbar, actionbar > revealer > box {
-    background-color: #161b22;
+    background-color: #121a2b;
     background-image: none;
-    color: #f0f6fc;
-    border-top: 1px solid #30363d;
+    color: #e8eef8;
+    border-top: 1px solid #26334d;
+    padding: 4px 8px;
 }
-popover, popover.background, menu, menuitem {
-    background-color: #161b22;
-    color: #f0f6fc;
+
+popover, popover.background {
+    background-color: #121a2b;
+    color: #e8eef8;
+    border: 1px solid #26334d;
+    border-radius: 10px;
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.5);
 }
-menuitem:hover {
-    background-color: #1f6feb;
-    color: #ffffff;
+popover.background > contents {
+    background-color: #121a2b;
+    border: 1px solid #26334d;
+    border-radius: 10px;
 }
+menu, .menu {
+    background-color: #121a2b;
+    color: #e8eef8;
+    border: 1px solid #26334d;
+    border-radius: 10px;
+    padding: 4px;
+}
+menuitem {
+    color: #dbe5f3;
+    padding: 5px 8px;
+    border-radius: 6px;
+}
+menuitem:hover { background-color: #1f6feb; color: #ffffff; }
+menuitem:disabled { color: #66758f; }
+menu separator, popover separator, .menu separator { background-color: #26334d; min-height: 1px; }
+
+modelbutton {
+    color: #dbe5f3;
+    padding: 6px 10px;
+    border-radius: 7px;
+    min-height: 24px;
+}
+modelbutton:hover { background-color: #1a2438; }
+modelbutton:disabled { color: #66758f; }
+
+tooltip, tooltip.background {
+    background-color: #1c2739;
+    color: #f1f5fb;
+    border: 1px solid #33425e;
+    border-radius: 7px;
+    padding: 4px 8px;
+}
+tooltip label { color: #f1f5fb; font-size: 12px; }
+
 button.destructive-action {
     background-color: #da3633;
     background-image: none;
     color: #ffffff;
     border-color: #f85149;
 }
-button.destructive-action:hover {
-    background-color: #b62324;
-}
-button.destructive-action:disabled {
-    background-color: #3d1d20;
-    color: #8b949e;
-    border-color: #4c2326;
-}
+button.destructive-action:hover { background-color: #b62324; }
+button.destructive-action:disabled { background-color: #3d1d20; color: #8b949e; border-color: #4c2326; }
 button.suggested-action {
     background-color: #1f6feb;
     background-image: none;
     color: #ffffff;
     border-color: #388bfd;
 }
+button.suggested-action:hover { background-color: #388bfd; }
+
 progressbar trough {
-    background-color: #21262d;
+    background-color: #26334d;
     min-height: 7px;
     border-radius: 4px;
 }
@@ -1875,7 +2391,104 @@ progressbar progress {
     min-height: 7px;
     border-radius: 4px;
 }
+progressbar text { color: #93a3bc; font-size: 11px; }
+
+notebook > header {
+    background-color: #121a2b;
+    border-color: #26334d;
+}
+notebook > header > tabs > tab {
+    padding: 7px 14px;
+    color: #93a3bc;
+    border: none;
+    border-radius: 8px 8px 0 0;
+    font-weight: 600;
+}
+notebook > header > tabs > tab:hover { background-color: #1a2438; color: #e8eef8; }
+notebook > header > tabs > tab:checked {
+    background-color: #0b1020;
+    color: #f1f5fb;
+    border-bottom: 2px solid #3b82f6;
+}
+notebook stack, notebook {
+    background-color: #0b1020;
+    color: #e8eef8;
+}
+
+check, radio { min-width: 16px; min-height: 16px; }
+check:checked, radio:checked {
+    background-color: #1f6feb;
+    border-color: #388bfd;
+    color: #ffffff;
+}
+switch {
+    border-radius: 999px;
+    background-color: #26334d;
+    border: 1px solid #33425e;
+}
+switch:checked { background-color: #1f6feb; border-color: #388bfd; }
+switch slider {
+    border-radius: 999px;
+    background-color: #e8eef8;
+    border: 1px solid #33425e;
+}
+
+separator { background-color: #26334d; min-width: 1px; min-height: 1px; }
+scale trough { background-color: #26334d; border-radius: 4px; }
+scale highlight { background-color: #3b82f6; border-radius: 4px; }
+scale slider { background-color: #e8eef8; border: 1px solid #33425e; border-radius: 999px; }
+
+.pill {
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 11px;
+    font-weight: 700;
+    background-color: #1c2739;
+    color: #c3d0e2;
+}
+.dim-label { color: #93a3bc; }
+.mono { font-family: monospace; font-size: 11px; }
+.section-title { font-weight: 700; font-size: 12px; color: #93a3bc; }
+
+.feature-row { padding: 8px 4px; border-bottom: 1px solid #1c2739; }
+.feature-title { font-weight: 700; color: #f1f5fb; font-size: 13px; }
+.feature-desc { color: #93a3bc; font-size: 12px; }
+.feature-cat { font-weight: 800; color: #60a5fa; font-size: 11px; }
+.history-row { padding: 6px 4px; border-bottom: 1px solid #1c2739; color: #93a3bc; }
+
+/* Invisible scrollbars: keep scrolling, lose the chrome. */
+scrollbar {
+    background-color: transparent;
+    border: none;
+    opacity: 0;
+    min-width: 0px;
+    min-height: 0px;
+}
+scrollbar.vertical { min-width: 0px; }
+scrollbar.horizontal { min-height: 0px; }
+scrollbar trough { background-color: transparent; border: none; }
+scrollbar slider {
+    background-color: transparent;
+    border: none;
+    min-width: 0px;
+    min-height: 0px;
+    margin: 0;
+}
+scrollbar button { min-width: 0px; min-height: 0px; padding: 0; border: none; }
+
+scrolledwindow undershoot, scrolledwindow overshoot { background-image: none; }
 """
+
+
+def apply_gtk_animations(enabled: bool) -> None:
+    """Best-effort global animation toggle for a silent interface."""
+    gtk_settings = Gtk.Settings.get_default()
+    if gtk_settings is None:
+        return
+    try:
+        gtk_settings.set_property("gtk-enable-animations", enabled)
+    except TypeError:
+        pass
 
 
 class DesktopIndex:
@@ -2046,9 +2659,26 @@ class PortKillerWindow(Gtk.Window):
     ) -> None:
         super().__init__(title="Port Killer")
         self.set_default_size(1180, 680)
+        self.set_size_request(340, 380)
         self.set_position(Gtk.WindowPosition.CENTER)
 
         self.settings = load_settings()
+
+        def _as_bool(key: str, default: bool) -> bool:
+            value = self.settings.get(key, default)
+            if isinstance(value, bool):
+                return value
+            if isinstance(value, str):
+                return value.strip().lower() in ("1", "true", "yes", "on")
+            return bool(value)
+
+        def _as_int(key: str, default: int, allowed: Tuple[int, ...]) -> int:
+            try:
+                value = int(self.settings.get(key, default))  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                return default
+            return value if value in allowed else default
+
         if start_view in ("ports", "apps", "all"):
             self.view_mode = start_view
         else:
@@ -2063,13 +2693,27 @@ class PortKillerWindow(Gtk.Window):
             if self.theme_mode not in ("light", "dark", "system"):
                 self.theme_mode = "system"
 
-        self.refresh_sec = int(self.settings.get("refresh_sec", 3))
-        if self.refresh_sec not in (0, 1, 2, 3, 5):
-            self.refresh_sec = 3
+        self.refresh_sec = _as_int("refresh_sec", 3, (0, 1, 2, 3, 5))
+        self._restore_refresh_sec = self.refresh_sec or 3
 
-        self.show_inspector = bool(self.settings.get("inspector", False))
-        self.show_telemetry = bool(self.settings.get("telemetry", True))
-        self.notify_kill = bool(self.settings.get("notify_kill", True))
+        self.show_inspector = _as_bool("inspector", False)
+        self.show_telemetry = _as_bool("telemetry", True)
+        self.notify_kill = _as_bool("notify_kill", True)
+        self.notify_new = _as_bool("notify_new", False)
+        self.highlight_new = _as_bool("highlight_new", True)
+        self.animations = _as_bool("animations", False)
+        self.show_icons = _as_bool("show_icons", True)
+        self.throttle_unfocused = _as_bool("throttle_unfocused", True)
+        self.survivor_check = _as_bool("survivor_check", True)
+
+        raw_columns = self.settings.get("columns", {})
+        self.columns_pref: Dict[str, bool] = {}
+        if isinstance(raw_columns, dict):
+            for cid, visible in raw_columns.items():
+                if isinstance(cid, str) and isinstance(visible, bool):
+                    self.columns_pref[cid] = visible
+
+        apply_gtk_animations(self.animations)
 
         self.quick_filter = "all"
         self.dialog_open = False
@@ -2078,8 +2722,12 @@ class PortKillerWindow(Gtk.Window):
         self._closing = False
         self._updating_header_cb = False
         self._updating_theme_btns = False
+        self._updating_settings_widgets = False
         self._timer_id: Optional[int] = None
         self._css_provider: Optional[Gtk.CssProvider] = None
+        self._compact_level = -1
+        self._skip_ticks = 0
+        self.history: List[Dict[str, object]] = []
 
         self.desktop_index = DesktopIndex()
         self.scanner = PortScanner(self.desktop_index)
@@ -2154,6 +2802,13 @@ class PortKillerWindow(Gtk.Window):
             "inspector": self.show_inspector,
             "telemetry": self.show_telemetry,
             "notify_kill": self.notify_kill,
+            "notify_new": self.notify_new,
+            "highlight_new": self.highlight_new,
+            "animations": self.animations,
+            "show_icons": self.show_icons,
+            "throttle_unfocused": self.throttle_unfocused,
+            "survivor_check": self.survivor_check,
+            "columns": dict(self.columns_pref),
         })
         save_settings(self.settings)
 
@@ -2213,7 +2868,9 @@ class PortKillerWindow(Gtk.Window):
             if gtk_settings:
                 gtk_settings.reset_property("gtk-application-prefer-dark-theme")
             css_bytes = None
-            is_dark_spark = True
+            theme_name = (gtk_settings.get_property("gtk-theme-name") or "").lower() if gtk_settings else ""
+            prefers_dark = bool(gtk_settings.get_property("gtk-application-prefer-dark-theme")) if gtk_settings else False
+            is_dark_spark = "dark" in theme_name or prefers_dark
 
         if css_bytes and screen is not None:
             provider = Gtk.CssProvider()
@@ -2274,6 +2931,7 @@ class PortKillerWindow(Gtk.Window):
         icon_name: str,
         label: str,
         tooltip: str,
+        css_class: str = "",
     ) -> Gtk.RadioButton:
         btn = Gtk.RadioButton.new_from_widget(group)
         btn.set_mode(False)
@@ -2283,6 +2941,10 @@ class PortKillerWindow(Gtk.Window):
         box.pack_start(img, False, False, 0)
         box.pack_start(lbl, False, False, 0)
         btn.add(box)
+        btn._btn_icon = img
+        btn._btn_label = lbl
+        if css_class:
+            btn.get_style_context().add_class(css_class)
         btn.set_tooltip_text(tooltip)
         return btn
 
@@ -2310,7 +2972,7 @@ class PortKillerWindow(Gtk.Window):
         user_inst = self.is_user_installed()
         installed = sys_inst or user_inst
         if hasattr(self, "install_btn"):
-            self.install_btn.set_visible(not installed)
+            self.install_btn.set_visible(not installed and getattr(self, "_compact_level", 0) == 0)
         if hasattr(self, "menu_install_btn"):
             if sys_inst:
                 self.menu_install_btn.set_property("text", "Installed (System Package)")
@@ -2373,18 +3035,19 @@ class PortKillerWindow(Gtk.Window):
 
         mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         mode_box.get_style_context().add_class("linked")
+        self.mode_box = mode_box
 
-        self.btn_ports = Gtk.RadioButton.new_with_label(None, "Ports")
-        self.btn_ports.set_mode(False)
-        self.btn_ports.set_tooltip_text("Grouped listening endpoints")
-
-        self.btn_apps = Gtk.RadioButton.new_with_label_from_widget(self.btn_ports, "Apps")
-        self.btn_apps.set_mode(False)
-        self.btn_apps.set_tooltip_text("Listening ports grouped by owning app")
-
-        self.btn_all = Gtk.RadioButton.new_with_label_from_widget(self.btn_ports, "All")
-        self.btn_all.set_mode(False)
-        self.btn_all.set_tooltip_text("Every socket, including established connections")
+        self.btn_ports = self._make_icon_radio(
+            None, "network-server-symbolic", "Ports", "Grouped listening endpoints", "mode-chip"
+        )
+        self.btn_apps = self._make_icon_radio(
+            self.btn_ports, "applications-system-symbolic", "Apps",
+            "Listening ports grouped by owning app", "mode-chip",
+        )
+        self.btn_all = self._make_icon_radio(
+            self.btn_ports, "network-transmit-receive-symbolic", "All",
+            "Every socket, including established connections", "mode-chip",
+        )
 
         {"ports": self.btn_ports, "apps": self.btn_apps, "all": self.btn_all}[self.view_mode].set_active(True)
         self.btn_ports.connect("toggled", self._on_mode_toggled)
@@ -2400,6 +3063,11 @@ class PortKillerWindow(Gtk.Window):
         menu_btn.set_tooltip_text("Tools, Export & Install")
         menu_btn.set_popover(self._build_tools_popover())
         self.header.pack_end(menu_btn)
+
+        self.settings_btn = Gtk.Button.new_from_icon_name("preferences-system-symbolic", Gtk.IconSize.BUTTON)
+        self.settings_btn.set_tooltip_text("Settings (Ctrl+,)")
+        self.settings_btn.connect("clicked", lambda *_: self.open_settings_dialog())
+        self.header.pack_end(self.settings_btn)
 
         refresh_btn = Gtk.Button.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.BUTTON)
         refresh_btn.set_tooltip_text("Refresh now (F5)")
@@ -2425,14 +3093,16 @@ class PortKillerWindow(Gtk.Window):
 
         theme_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         theme_box.get_style_context().add_class("linked")
+        self.theme_box = theme_box
         self.btn_theme_light = self._make_icon_radio(
-            None, "weather-clear-symbolic", "White", "White (Light) Theme (Ctrl+T)"
+            None, "weather-clear-symbolic", "White", "White (Light) Theme (Ctrl+T)", "theme-chip"
         )
         self.btn_theme_dark = self._make_icon_radio(
-            self.btn_theme_light, "weather-clear-night-symbolic", "Dark", "Dark Theme (Ctrl+T)"
+            self.btn_theme_light, "weather-clear-night-symbolic", "Dark", "Dark Theme (Ctrl+T)", "theme-chip"
         )
         self.btn_theme_system = self._make_icon_radio(
-            self.btn_theme_light, "preferences-system-symbolic", "Auto", "Follow System Theme (Ctrl+T)"
+            self.btn_theme_light, "preferences-system-symbolic", "Auto",
+            "Follow System Theme (Ctrl+T)", "theme-chip",
         )
         self.btn_theme_light.connect("toggled", self._on_theme_btn_toggled, "light")
         self.btn_theme_dark.connect("toggled", self._on_theme_btn_toggled, "dark")
@@ -2451,9 +3121,18 @@ class PortKillerWindow(Gtk.Window):
         self.sparkline = CpuSparkline()
         self.telemetry_box.pack_start(self.sparkline, False, False, 0)
 
+        def tel_item(icon_name: str, label: Gtk.Label) -> Gtk.Box:
+            item = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+            img = Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.MENU)
+            img.get_style_context().add_class("telemetry-icon")
+            label.get_style_context().add_class("telemetry-label")
+            item.pack_start(img, False, False, 0)
+            item.pack_start(label, False, False, 0)
+            return item
+
         self.cpu_tel_label = Gtk.Label(label="CPU: 0.0%")
-        self.cpu_tel_label.get_style_context().add_class("telemetry-label")
-        self.telemetry_box.pack_start(self.cpu_tel_label, False, False, 0)
+        self.cpu_tel_box = tel_item("utilities-system-monitor-symbolic", self.cpu_tel_label)
+        self.telemetry_box.pack_start(self.cpu_tel_box, False, False, 0)
 
         self.ram_progress = Gtk.ProgressBar()
         self.ram_progress.set_size_request(110, -1)
@@ -2461,20 +3140,28 @@ class PortKillerWindow(Gtk.Window):
         self.telemetry_box.pack_start(self.ram_progress, False, False, 0)
 
         self.ram_tel_label = Gtk.Label(label="RAM: -")
-        self.ram_tel_label.get_style_context().add_class("telemetry-label")
-        self.telemetry_box.pack_start(self.ram_tel_label, False, False, 0)
+        self.ram_tel_box = tel_item("media-flash-symbolic", self.ram_tel_label)
+        self.telemetry_box.pack_start(self.ram_tel_box, False, False, 0)
 
         self.swap_tel_label = Gtk.Label(label="Swap: -")
-        self.swap_tel_label.get_style_context().add_class("telemetry-label")
-        self.telemetry_box.pack_start(self.swap_tel_label, False, False, 0)
+        self.swap_tel_box = tel_item("drive-harddisk-symbolic", self.swap_tel_label)
+        self.telemetry_box.pack_start(self.swap_tel_box, False, False, 0)
 
         self.ports_tel_label = Gtk.Label(label="Ports: -")
-        self.ports_tel_label.get_style_context().add_class("telemetry-label")
-        self.telemetry_box.pack_start(self.ports_tel_label, False, False, 0)
+        self.ports_tel_box = tel_item("network-server-symbolic", self.ports_tel_label)
+        self.telemetry_box.pack_start(self.ports_tel_box, False, False, 0)
 
         self.load_tel_label = Gtk.Label(label="Load: -")
-        self.load_tel_label.get_style_context().add_class("telemetry-label")
-        self.telemetry_box.pack_end(self.load_tel_label, False, False, 0)
+        self.load_tel_box = tel_item("system-run-symbolic", self.load_tel_label)
+        self.telemetry_box.pack_end(self.load_tel_box, False, False, 0)
+
+        self.tel_items = {
+            "cpu": self.cpu_tel_box,
+            "ram": self.ram_tel_box,
+            "swap": self.swap_tel_box,
+            "ports": self.ports_tel_box,
+            "load": self.load_tel_box,
+        }
 
         vbox.pack_start(self.telemetry_box, False, False, 0)
 
@@ -2494,21 +3181,20 @@ class PortKillerWindow(Gtk.Window):
 
         qf_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         qf_box.get_style_context().add_class("linked")
+        self.qf_box = qf_box
         self.qf_buttons: Dict[str, Gtk.RadioButton] = {}
         first_qf: Optional[Gtk.RadioButton] = None
-        for qkey, qlabel, qtip in (
-            ("all", "All", "Show all ports and sockets"),
-            ("mine", "Mine", "Show only ports owned by your processes"),
-            ("tcp", "TCP", "Show only TCP sockets"),
-            ("udp", "UDP", "Show only UDP sockets"),
-            ("ipv6", "IPv6", "Show only IPv6 sockets"),
-            ("est", "Established", "Show only established connections (All view)"),
+        for qkey, qlabel, qicon, qtip in (
+            ("all", "All", "view-list-symbolic", "Show all ports and sockets"),
+            ("mine", "Mine", "avatar-default-symbolic", "Show only ports owned by your processes"),
+            ("tcp", "TCP", "network-wired-symbolic", "Show only TCP sockets"),
+            ("udp", "UDP", "network-workgroup-symbolic", "Show only UDP sockets"),
+            ("ipv6", "IPv6", "network-server-symbolic", "Show only IPv6 sockets"),
+            ("est", "Established", "emblem-ok-symbolic", "Show only established connections (All view)"),
         ):
-            btn = Gtk.RadioButton.new_with_label_from_widget(first_qf, qlabel)
+            btn = self._make_icon_radio(first_qf, qicon, qlabel, qtip, "qf-chip")
             if first_qf is None:
                 first_qf = btn
-            btn.set_mode(False)
-            btn.set_tooltip_text(qtip)
             btn.connect("toggled", self._on_quick_filter_toggled, qkey)
             qf_box.pack_start(btn, False, False, 0)
             self.qf_buttons[qkey] = btn
@@ -2586,24 +3272,36 @@ class PortKillerWindow(Gtk.Window):
         text_renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
         col_task.pack_start(text_renderer, True)
         col_task.add_attribute(text_renderer, "markup", self.COL_LABEL_MARKUP)
+        self.icon_renderer = pix_renderer
         self.tree.append_column(col_task)
 
-        self.tree.append_column(self._make_text_column("Port", self.COL_PORT_TEXT, self.COL_PORT_VAL, align=0.0, width=130))
-        self.tree.append_column(self._make_text_column("Proto", self.COL_PROTO, self.COL_PROTO, align=0.5, width=62))
-        self.tree.append_column(self._make_text_column("Address", self.COL_ADDRESS, self.COL_ADDRESS, align=0.0, width=126))
-        self.tree.append_column(self._make_text_column("PID", self.COL_PID, self.COL_PID, align=1.0, width=72))
-        self.tree.append_column(self._make_text_column("User", self.COL_USER, self.COL_USER, align=0.0, width=84))
-        self.tree.append_column(self._make_text_column("State", self.COL_SOCK_STATE, self.COL_SOCK_STATE, align=0.5, width=92))
-        self.tree.append_column(self._make_text_column("CPU", self.COL_CPU_TEXT, self.COL_CPU_VAL, align=1.0, width=66))
-        self.tree.append_column(self._make_text_column("Memory", self.COL_MEM_TEXT, self.COL_MEM_VAL, align=1.0, width=86))
-        self.tree.append_column(self._make_text_column("Uptime", self.COL_UPTIME, self.COL_UPTIME_VAL, align=1.0, width=76))
+        self.columns_by_id: Dict[str, Gtk.TreeViewColumn] = {"task": col_task}
 
-        col_cmd = self._make_text_column("Command", self.COL_CMD, self.COL_CMD, align=0.0, width=220, ellipsize=True)
+        def add_column(cid: str, title: str, text_col: int, sort_col: int, **kwargs: object) -> Gtk.TreeViewColumn:
+            col = self._make_text_column(title, text_col, sort_col, **kwargs)
+            self.columns_by_id[cid] = col
+            self.tree.append_column(col)
+            return col
+
+        add_column("port", "Port", self.COL_PORT_TEXT, self.COL_PORT_VAL, align=0.0, width=130)
+        add_column("proto", "Proto", self.COL_PROTO, self.COL_PROTO, align=0.5, width=62)
+        add_column("address", "Address", self.COL_ADDRESS, self.COL_ADDRESS, align=0.0, width=126)
+        add_column("pid", "PID", self.COL_PID, self.COL_PID, align=1.0, width=72)
+        add_column("user", "User", self.COL_USER, self.COL_USER, align=0.0, width=84)
+        add_column("state", "State", self.COL_SOCK_STATE, self.COL_SOCK_STATE, align=0.5, width=92)
+        add_column("cpu", "CPU", self.COL_CPU_TEXT, self.COL_CPU_VAL, align=1.0, width=66)
+        add_column("memory", "Memory", self.COL_MEM_TEXT, self.COL_MEM_VAL, align=1.0, width=86)
+        add_column("uptime", "Uptime", self.COL_UPTIME, self.COL_UPTIME_VAL, align=1.0, width=76)
+
+        col_cmd = add_column(
+            "command", "Command", self.COL_CMD, self.COL_CMD, align=0.0, width=220, ellipsize=True
+        )
         col_cmd.set_expand(True)
-        self.tree.append_column(col_cmd)
 
         self.scrolled = Gtk.ScrolledWindow()
         self.scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        self.scrolled.set_overlay_scrolling(True)
+        self.scrolled.set_kinetic_scrolling(True)
         self.scrolled.add(self.tree)
         vbox.pack_start(self.scrolled, True, True, 0)
 
@@ -2619,6 +3317,9 @@ class PortKillerWindow(Gtk.Window):
 
         self.test_port_btn = self._make_icon_button("network-transmit-receive-symbolic", "Test Port")
         self.test_port_btn.connect("clicked", lambda *_: self.test_connection_selected())
+        self.web_port_btn = self._make_icon_button("web-browser-symbolic", "Open Browser")
+        self.web_port_btn.set_tooltip_text("Open http://localhost:PORT in your default browser")
+        self.web_port_btn.connect("clicked", lambda *_: self.open_selected_in_browser())
         self.copy_port_btn = self._make_icon_button("edit-copy-symbolic", "Copy Port")
         self.copy_port_btn.connect("clicked", lambda *_: self._copy_focused_field("port"))
         self.copy_pid_btn = self._make_icon_button("edit-copy-symbolic", "Copy PID")
@@ -2627,7 +3328,11 @@ class PortKillerWindow(Gtk.Window):
         self.copy_cmd_btn.connect("clicked", lambda *_: self._copy_focused_field("cmd"))
         self.open_dir_btn = self._make_icon_button("folder-open-symbolic", "Open Folder")
         self.open_dir_btn.connect("clicked", lambda *_: self._open_focused_folder())
-        for b in (self.test_port_btn, self.copy_port_btn, self.copy_pid_btn, self.copy_cmd_btn, self.open_dir_btn):
+        self.inspector_buttons = (
+            self.test_port_btn, self.web_port_btn, self.copy_port_btn,
+            self.copy_pid_btn, self.copy_cmd_btn, self.open_dir_btn,
+        )
+        for b in self.inspector_buttons:
             b.set_sensitive(False)
             insp_top.pack_end(b, False, False, 0)
 
@@ -2657,7 +3362,13 @@ class PortKillerWindow(Gtk.Window):
         self.clear_sel_btn.set_sensitive(False)
         self.clear_sel_btn.connect("clicked", lambda *_: self.set_all_visible_checked(False, clear_all=True))
 
-        self.insp_toggle_btn = Gtk.ToggleButton(label="Inspector")
+        self.insp_toggle_btn = Gtk.ToggleButton()
+        insp_toggle_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        insp_toggle_box.pack_start(
+            Gtk.Image.new_from_icon_name("edit-find-symbolic", Gtk.IconSize.BUTTON), False, False, 0
+        )
+        insp_toggle_box.pack_start(Gtk.Label(label="Inspector"), False, False, 0)
+        self.insp_toggle_btn.add(insp_toggle_box)
         self.insp_toggle_btn.set_active(self.show_inspector)
         self.insp_toggle_btn.set_tooltip_text("Toggle detailed Port Inspector drawer (Ctrl+I)")
         self.insp_toggle_btn.connect("toggled", self._on_inspector_toggled)
@@ -2701,37 +3412,64 @@ class PortKillerWindow(Gtk.Window):
 
         self.connect("key-press-event", self._on_key_press)
         self.connect("show", self._sync_optional_panels)
+        self.connect("size-allocate", self._on_size_allocate)
+        self._apply_column_visibility()
 
     def _sync_optional_panels(self, *_args: object) -> None:
         self.telemetry_box.set_visible(self.show_telemetry)
         self.inspector_box.set_visible(self.show_inspector)
         self._refresh_install_ui()
+        self._apply_column_visibility()
 
     def _build_tools_popover(self) -> Gtk.Popover:
         pop = Gtk.Popover()
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         box.set_border_width(8)
 
-        def add_item(label: str, cb: object) -> Gtk.ModelButton:
+        def add_item(label: str, cb: object, icon: str = "") -> Gtk.ModelButton:
             btn = Gtk.ModelButton(text=label)
+            if icon:
+                try:
+                    btn.set_property("icon", Gio.ThemedIcon.new(icon))
+                except (TypeError, GLib.Error):
+                    pass
             btn.connect("clicked", lambda *_: (pop.popdown(), cb()))
             box.pack_start(btn, False, False, 0)
             return btn
 
-        add_item("White (Light) Theme", lambda: self.apply_theme("light"))
-        add_item("Dark Theme", lambda: self.apply_theme("dark"))
-        add_item("System Theme", lambda: self.apply_theme("system"))
-        box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
-        add_item("Toggle Telemetry Bar", self._toggle_telemetry_bar)
-        add_item("Toggle Port Inspector (Ctrl+I)", lambda: self.insp_toggle_btn.set_active(not self.show_inspector))
-        box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
-        add_item("Export Visible Ports to CSV...", lambda: self.export_snapshot("csv"))
-        add_item("Export Visible Ports to JSON...", lambda: self.export_snapshot("json"))
-        add_item("Export Visible Ports to Markdown...", lambda: self.export_snapshot("md"))
-        box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
-        add_item("Kill All Visible Ports...", self.kill_all_visible)
-        box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
-        self.menu_install_btn = add_item("Install to App Menu...", self.install_or_uninstall_interactive)
+        def sep() -> None:
+            box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
+
+        add_item("Settings...", self.open_settings_dialog, "preferences-system-symbolic")
+        add_item("Feature Explorer...", self.open_features_dialog, "help-about-symbolic")
+        add_item("Keyboard Shortcuts...", self.open_shortcuts_dialog, "preferences-desktop-keyboard-symbolic")
+        sep()
+        add_item("Kill Port by Number...", self.open_kill_port_dialog, "process-stop-symbolic")
+        add_item("Query Builder...", self.open_query_builder_dialog, "system-search-symbolic")
+        add_item("Kill History...", self.open_history_dialog, "document-open-recent-symbolic")
+        add_item("Kill All Visible Ports...", self.kill_all_visible, "edit-delete-symbolic")
+        sep()
+        add_item("White (Light) Theme", lambda: self.apply_theme("light"), "weather-clear-symbolic")
+        add_item("Dark Theme", lambda: self.apply_theme("dark"), "weather-clear-night-symbolic")
+        add_item("System Theme", lambda: self.apply_theme("system"), "preferences-system-symbolic")
+        sep()
+        add_item("Toggle Telemetry Bar", self._toggle_telemetry_bar, "utilities-system-monitor-symbolic")
+        add_item(
+            "Toggle Port Inspector",
+            lambda: self.insp_toggle_btn.set_active(not self.show_inspector),
+            "edit-find-symbolic",
+        )
+        sep()
+        add_item("Export Visible Ports to CSV...", lambda: self.export_snapshot("csv"), "document-save-symbolic")
+        add_item("Export Visible Ports to JSON...", lambda: self.export_snapshot("json"), "x-office-document-symbolic")
+        add_item("Export Visible Ports to Markdown...", lambda: self.export_snapshot("md"), "text-x-generic-symbolic")
+        add_item("Export Visible Ports to HTML...", lambda: self.export_snapshot("html"), "text-html-symbolic")
+        add_item("Copy All Visible as JSON", self._copy_all_visible_json, "edit-copy-symbolic")
+        sep()
+        self.menu_install_btn = add_item(
+            "Install to App Menu...", self.install_or_uninstall_interactive, "system-software-install-symbolic"
+        )
+        add_item("About Linux Port Killer", self.open_about_dialog, "help-about-symbolic")
 
         box.show_all()
         pop.add(box)
@@ -2747,6 +3485,731 @@ class PortKillerWindow(Gtk.Window):
         self.inspector_box.set_visible(self.show_inspector)
         self._update_inspector()
         self._persist_settings()
+
+    # ---------- Responsive layout ----------
+
+    def _on_size_allocate(self, _widget: Gtk.Widget, alloc: object) -> None:
+        width = int(getattr(alloc, "width", 1180))
+        if width < 560:
+            level = 3
+        elif width < 720:
+            level = 2
+        elif width < 900:
+            level = 1
+        else:
+            level = 0
+        if level == self._compact_level:
+            return
+        self._compact_level = level
+        self._apply_responsive_layout()
+
+    def _apply_responsive_layout(self) -> None:
+        level = max(0, self._compact_level)
+        self._apply_column_visibility()
+
+        for btn in (
+            self.btn_ports, self.btn_apps, self.btn_all,
+            self.btn_theme_light, self.btn_theme_dark, self.btn_theme_system,
+        ):
+            label = getattr(btn, "_btn_label", None)
+            if label is not None:
+                label.set_visible(level < 2)
+
+        self.install_btn.set_visible(level == 0 and not self.is_app_installed())
+        self.settings_btn.set_visible(level < 3)
+        self.speed_combo.set_visible(level < 2)
+        self.theme_box.set_visible(level < 3)
+        self.qf_box.set_visible(level < 2)
+        self.sparkline.set_visible(level < 1)
+        self.ram_progress.set_visible(level < 2)
+        self.ram_tel_box.set_visible(level < 3)
+        self.swap_tel_box.set_visible(level < 1)
+        self.load_tel_box.set_visible(level < 1)
+        self.status_label.set_visible(level < 1)
+        self.insp_toggle_btn.set_visible(level < 2)
+        self.pause_btn.set_visible(level < 2)
+        self.kill_tree_btn.set_visible(level < 2)
+
+        if level >= 2:
+            self.search_entry.set_placeholder_text("Search ports, apps, PIDs...")
+        else:
+            self.search_entry.set_placeholder_text(
+                "Search by port, process, PID, user, address, or command (Ctrl+F)..."
+            )
+
+    def _column_pref(self, cid: str) -> bool:
+        return self.columns_pref.get(cid, True)
+
+    def _apply_column_visibility(self) -> None:
+        if not hasattr(self, "columns_by_id"):
+            return
+        level = max(0, getattr(self, "_compact_level", 0))
+        hidden_by_level: Dict[int, Set[str]] = {
+            0: set(),
+            1: {"user", "state", "uptime"},
+            2: {"user", "state", "uptime", "address", "memory", "proto"},
+            3: {"user", "state", "uptime", "address", "memory", "proto", "command", "cpu"},
+        }
+        hidden = hidden_by_level.get(level, set())
+        for cid, col in self.columns_by_id.items():
+            col.set_visible(self._column_pref(cid) and cid not in hidden)
+        if hasattr(self, "icon_renderer"):
+            self.icon_renderer.set_visible(self.show_icons)
+        widths_compact = {
+            "task": 120, "port": 90, "pid": 56, "proto": 52,
+            "address": 90, "cpu": 56, "memory": 70,
+        }
+        widths_full = {
+            "task": 210, "port": 130, "pid": 72, "proto": 62,
+            "address": 126, "cpu": 66, "memory": 86,
+        }
+        for cid, min_width in (widths_compact if level >= 2 else widths_full).items():
+            col = self.columns_by_id.get(cid)
+            if col is not None:
+                col.set_min_width(min_width)
+
+    def _on_column_pref_toggled(self, cid: str, active: bool) -> None:
+        self.columns_pref[cid] = active
+        self._apply_column_visibility()
+        self._persist_settings()
+
+    # ---------- Settings hub ----------
+
+    def open_settings_dialog(self) -> None:
+        dialog = Gtk.Dialog(title="Port Killer Settings", transient_for=self, modal=True)
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.set_default_size(600, 560)
+        notebook = Gtk.Notebook()
+        notebook.set_border_width(10)
+        dialog.get_content_area().add(notebook)
+
+        def page(title: str) -> Gtk.Box:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            box.set_border_width(14)
+            box.get_style_context().add_class("settings-page")
+            scroll = Gtk.ScrolledWindow()
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            scroll.add(box)
+            notebook.append_page(scroll, Gtk.Label(label=title))
+            return box
+
+        def heading(parent: Gtk.Box, text: str) -> None:
+            lbl = Gtk.Label(label=text, xalign=0)
+            lbl.get_style_context().add_class("section-title")
+            lbl.set_margin_top(6)
+            parent.pack_start(lbl, False, False, 0)
+
+        def switch_row(
+            parent: Gtk.Box,
+            title: str,
+            subtitle: str,
+            value: bool,
+            on_toggle: object,
+        ) -> Gtk.Switch:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            top = Gtk.Label(label=title, xalign=0)
+            top.get_style_context().add_class("feature-title")
+            desc = Gtk.Label(label=subtitle, xalign=0)
+            desc.get_style_context().add_class("feature-desc")
+            desc.set_line_wrap(True)
+            text.pack_start(top, False, False, 0)
+            text.pack_start(desc, False, False, 0)
+            sw = Gtk.Switch()
+            sw.set_active(value)
+            sw.set_valign(Gtk.Align.CENTER)
+            sw.connect("notify::active", lambda w, _p: on_toggle(w.get_active()))
+            row.pack_start(text, True, True, 0)
+            row.pack_end(sw, False, False, 0)
+            parent.pack_start(row, False, False, 0)
+            return sw
+
+        # --- Appearance ---
+        appear = page("Appearance")
+        heading(appear, "THEME")
+        theme_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        theme_row.get_style_context().add_class("linked")
+        first_theme: Optional[Gtk.RadioButton] = None
+        for mode, label, icon in (
+            ("light", "White", "weather-clear-symbolic"),
+            ("dark", "Dark", "weather-clear-night-symbolic"),
+            ("system", "Auto", "preferences-system-symbolic"),
+        ):
+            rb = self._make_icon_radio(first_theme, icon, label, f"{label} theme", "theme-chip")
+            if first_theme is None:
+                first_theme = rb
+            if self.theme_mode == mode:
+                rb.set_active(True)
+            rb.connect("toggled", self._on_theme_btn_toggled, mode)
+            theme_row.pack_start(rb, False, False, 0)
+        appear.pack_start(theme_row, False, False, 0)
+
+        def set_animations(enabled: bool) -> None:
+            self.animations = enabled
+            apply_gtk_animations(enabled)
+            self._persist_settings()
+
+        switch_row(
+            appear, "Interface animations", "Off means instant, silent redraws with no transitions.",
+            self.animations, set_animations,
+        )
+
+        def set_icons(enabled: bool) -> None:
+            self.show_icons = enabled
+            self._apply_column_visibility()
+            self._persist_settings()
+
+        switch_row(appear, "Show process icons", "Display each app's icon in the task column.", self.show_icons, set_icons)
+
+        # --- Refresh & scan ---
+        refresh = page("Refresh & Scan")
+        heading(refresh, "AUTO-REFRESH INTERVAL")
+        speed = Gtk.ComboBoxText()
+        for sec, label in ((1, "1 second"), (2, "2 seconds"), (3, "3 seconds"), (5, "5 seconds"), (0, "Paused")):
+            speed.append(str(sec), label)
+        speed.set_active_id(str(self.refresh_sec))
+        refresh.pack_start(speed, False, False, 0)
+
+        def on_speed(combo: Gtk.ComboBoxText) -> None:
+            aid = combo.get_active_id()
+            if aid is None:
+                return
+            self.refresh_sec = int(aid)
+            self._restore_refresh_sec = self.refresh_sec or 3
+            self.speed_combo.set_active_id(aid)
+            self._persist_settings()
+            self._restart_timer()
+
+        speed.connect("changed", on_speed)
+
+        def set_highlight(enabled: bool) -> None:
+            self.highlight_new = enabled
+            self._persist_settings()
+            self.refresh_tasks()
+
+        switch_row(
+            refresh, "Highlight new ports", "Flag rows that appeared since the previous refresh with a [new] badge.",
+            self.highlight_new, set_highlight,
+        )
+
+        def set_notify_new(enabled: bool) -> None:
+            self.notify_new = enabled
+            self._persist_settings()
+
+        switch_row(
+            refresh, "Notify about new ports", "Send a desktop notification when a new listening port appears.",
+            self.notify_new, set_notify_new,
+        )
+
+        def set_throttle(enabled: bool) -> None:
+            self.throttle_unfocused = enabled
+            self._persist_settings()
+
+        switch_row(
+            refresh, "Throttle when unfocused", "Refresh every third tick while the window is in the background.",
+            self.throttle_unfocused, set_throttle,
+        )
+
+        # --- Panels & columns ---
+        panels = page("Panels & Columns")
+        heading(panels, "PANELS")
+
+        def set_telemetry(enabled: bool) -> None:
+            self.show_telemetry = enabled
+            self.telemetry_box.set_visible(enabled)
+            self._persist_settings()
+
+        switch_row(panels, "Telemetry bar", "CPU sparkline, RAM, swap, port count, and load.", self.show_telemetry, set_telemetry)
+
+        def set_inspector(enabled: bool) -> None:
+            self.insp_toggle_btn.set_active(enabled)
+
+        switch_row(panels, "Port Inspector", "Detail drawer with endpoint, owner, and process metadata.", self.show_inspector, set_inspector)
+
+        heading(panels, "TABLE COLUMNS")
+        for cid, label in (
+            ("port", "Port"), ("proto", "Protocol"), ("address", "Address"), ("pid", "PID"),
+            ("user", "User"), ("state", "State"), ("cpu", "CPU"), ("memory", "Memory"),
+            ("uptime", "Uptime"), ("command", "Command"),
+        ):
+            cb = Gtk.CheckButton(label=label)
+            cb.set_active(self._column_pref(cid))
+            cb.connect("toggled", lambda w, c=cid: self._on_column_pref_toggled(c, w.get_active()))
+            panels.pack_start(cb, False, False, 0)
+
+        # --- Behavior ---
+        behavior = page("Behavior")
+        heading(behavior, "KILLING")
+
+        def set_notify_kill(enabled: bool) -> None:
+            self.notify_kill = enabled
+            self._persist_settings()
+
+        switch_row(behavior, "Notifications after kill", "Show a desktop notification when signals are sent.",
+                   self.notify_kill, set_notify_kill)
+
+        def set_survivor(enabled: bool) -> None:
+            self.survivor_check = enabled
+            self._persist_settings()
+
+        switch_row(behavior, "Check survivors after SIGTERM", "Offer Force Kill if processes survive the polite signal.",
+                   self.survivor_check, set_survivor)
+
+        heading(behavior, "MAINTENANCE")
+        reset_btn = Gtk.Button(label="Reset all settings to defaults")
+        reset_btn.connect("clicked", lambda *_: self._reset_settings())
+        behavior.pack_start(reset_btn, False, False, 0)
+        open_cfg = Gtk.Button(label="Open settings.json folder")
+        open_cfg.connect("clicked", lambda *_: self._open_config_folder())
+        behavior.pack_start(open_cfg, False, False, 0)
+
+        dialog.show_all()
+        self._run_modal_dialog(dialog)
+
+    def _open_config_folder(self) -> None:
+        if os.path.isdir(CONFIG_DIR):
+            folder = CONFIG_DIR
+        else:
+            folder = os.path.dirname(CONFIG_DIR)
+        try:
+            subprocess.Popen(["xdg-open", folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.status_label.set_text(f"Opened {folder}")
+        except Exception:
+            self.status_label.set_text(f"Settings live in {CONFIG_DIR}")
+
+    def _reset_settings(self) -> None:
+        self.settings = dict(DEFAULT_SETTINGS)
+        self.theme_mode = "system"
+        self.apply_theme("system", persist=False)
+        self.refresh_sec = 3
+        self._restore_refresh_sec = 3
+        self.speed_combo.set_active_id("3")
+        self.show_telemetry = True
+        self.telemetry_box.set_visible(True)
+        self.show_inspector = False
+        self.insp_toggle_btn.set_active(False)
+        self.notify_kill = True
+        self.notify_new = False
+        self.highlight_new = True
+        self.animations = False
+        apply_gtk_animations(False)
+        self.show_icons = True
+        self.throttle_unfocused = True
+        self.survivor_check = True
+        self.columns_pref = {}
+        self._persist_settings()
+        self._apply_column_visibility()
+        self._restart_timer()
+        self.refresh_tasks()
+        self.status_label.set_text("Settings reset to defaults")
+
+    # ---------- Feature explorer ----------
+
+    FEATURES: List[Tuple[str, str, str, str]] = [
+        ("Views & Search", "network-server-symbolic", "Three focused views",
+         "Ports groups listening endpoints, Apps groups by owning process, All lists every socket including established peers."),
+        ("Views & Search", "system-search-symbolic", "Advanced query syntax",
+         "Search with port:8080, port:3000-4000, port:>1024, pid:123, user:ahmed, proto:tcp, state:LISTEN, svc:http, addr:127.0.0.1, cmd:node, mem:>100M, cpu:>5."),
+        ("Views & Search", "view-list-symbolic", "Quick filter chips",
+         "Stack All, Mine, TCP, UDP, IPv6, and Established filters on top of the live search."),
+        ("Views & Search", "system-search-symbolic", "Visual query builder",
+         "Compose port, pid, user, proto, state, svc, addr, cmd, mem, and cpu filters with operators and apply them to the search box."),
+        ("Views & Search", "edit-find-symbolic", "Live filtering",
+         "Rows filter instantly while you type. No Apply button, no modal search."),
+        ("Views & Search", "network-wired-symbolic", "IPv4 and IPv6 aware",
+         "TCP, TCP6, UDP, and UDP6 sockets are parsed directly from /proc/net with correct address decoding."),
+
+        ("Safety & Control", "security-high-symbolic", "Confirm before killing",
+         "Every kill opens a confirmation with Cancel focused by default. Nothing is signaled without a choice."),
+        ("Safety & Control", "dialog-warning-symbolic", "Critical process warnings",
+         "Desktop and session processes get a [system] badge plus an explicit warning, and ancestors of the app are flagged."),
+        ("Safety & Control", "network-server-symbolic", "SSH port 22 warning",
+         "Killing an SSH listener is called out because it may end remote login sessions."),
+        ("Safety & Control", "process-stop-symbolic", "Two-stage kill",
+         "SIGTERM first, then a 1.3s survivor check that offers SIGKILL for anything still alive. Zombies count as dead."),
+        ("Safety & Control", "media-playback-pause-symbolic", "Pause and resume",
+         "SIGSTOP freezes a runaway process without losing its state; SIGCONT brings it back."),
+        ("Safety & Control", "utilities-system-monitor-symbolic", "Renice presets",
+         "High (-5), Normal (0), Low (+10), and Idle (+19) priority adjustments for your own processes."),
+        ("Safety & Control", "edit-delete-symbolic", "Kill process tree",
+         "Terminate a process plus every recursive descendant, with a preview count before you confirm."),
+
+        ("Inspect & Export", "edit-find-symbolic", "Port Inspector",
+         "Endpoint, service, state, owner, PPID, PGID, nice, threads, uptime, executable, command, and cgroup scope."),
+        ("Inspect & Export", "network-transmit-receive-symbolic", "TCP connection tester",
+         "Probe a TCP port with a short timeout and see handshake latency in milliseconds or the exact refusal reason."),
+        ("Inspect & Export", "web-browser-symbolic", "Open in browser",
+         "Jump straight to http://localhost:PORT (or https for TLS services) from the inspector or context menu."),
+        ("Inspect & Export", "document-save-symbolic", "Four export formats",
+         "Snapshot exactly what is visible to CSV, JSON, Markdown, or a self-contained styled HTML report."),
+        ("Inspect & Export", "edit-copy-symbolic", "Copy anything",
+         "Copy port, endpoint, PID, command, selected rows as TSV, selected rows as JSON, or all visible rows as JSON."),
+        ("Inspect & Export", "document-open-recent-symbolic", "Kill history",
+         "Every signal sent in this session is timestamped and listed with target names and PIDs."),
+        ("Inspect & Export", "terminal-symbolic", "Headless CLI",
+         "--list, --json, and --kill-port=PORT share the exact same /proc parser and query engine as the GUI."),
+
+        ("Appearance & Comfort", "weather-clear-symbolic", "White theme",
+         "A crisp paper-white palette with slate text, soft borders, and azure highlights."),
+        ("Appearance & Comfort", "weather-clear-night-symbolic", "Dark theme",
+         "An obsidian navy palette tuned for long sessions, with readable muted text and gentle contrast."),
+        ("Appearance & Comfort", "preferences-system-symbolic", "System theme",
+         "Follow the desktop's own GTK theme, and cycle White, Dark, and Auto with Ctrl+T."),
+        ("Appearance & Comfort", "preferences-system-symbolic", "Silent refresh",
+         "Rows update in place. Interface animations are off by default, so refreshes never flash or jump."),
+        ("Appearance & Comfort", "video-display-symbolic", "Invisible scrollbars",
+         "Scroll chrome is hidden in both themes while wheel, touchpad, and keyboard scrolling keep working."),
+        ("Appearance & Comfort", "preferences-desktop-keyboard-symbolic", "Keyboard first",
+         "Ctrl+F search, F5 refresh, F6 cycle views, Ctrl+P pause, Ctrl+I inspector, Ctrl+, settings, F1 features."),
+        ("Appearance & Comfort", "phone-symbolic", "Responsive layout",
+         "Columns, header controls, and action bar collapse automatically as the window gets narrow, down to 340px wide."),
+        ("Appearance & Comfort", "input-mouse-symbolic", "Touch friendly",
+         "Kinetic scrolling and overlay scrolling make the table usable on touchscreens and small tablets."),
+
+        ("Power", "utilities-system-monitor-symbolic", "Live telemetry",
+         "Cairo CPU sparkline, RAM bar, swap usage, listening port count, and 1-minute load average."),
+        ("Power", "view-refresh-symbolic", "Adaptive refresh",
+         "Choose 1s, 2s, 3s, 5s, or Paused. Unfocused windows can throttle to every third tick to save power."),
+        ("Power", "applications-system-symbolic", "Process metadata cache",
+         "Static metadata is cached per (PID, starttime), and only changed table cells are written on refresh."),
+        ("Power", "system-software-install-symbolic", "Self installer",
+         "Install or remove the app from ~/.local/bin and the desktop menu without root, from the header or menu."),
+        ("Power", "folder-open-symbolic", "Open executable folder",
+         "Jump to the binary's directory in your file manager from the inspector or context menu."),
+        ("Power", "preferences-system-symbolic", "Settings hub",
+         "Appearance, refresh, panels, columns, notifications, and behavior - all persisted in settings.json."),
+    ]
+
+    def open_features_dialog(self) -> None:
+        dialog = Gtk.Dialog(title="Feature Explorer", transient_for=self, modal=True)
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.set_default_size(660, 620)
+        area = dialog.get_content_area()
+        search = Gtk.SearchEntry()
+        search.set_placeholder_text("Filter features...")
+        search.set_margin_start(10)
+        search.set_margin_end(10)
+        search.set_margin_top(10)
+        area.pack_start(search, False, False, 0)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        list_box.set_border_width(10)
+        scroll.add(list_box)
+        area.pack_start(scroll, True, True, 0)
+
+        feature_rows: List[Tuple[Gtk.Widget, str]] = []
+        cat_headers: List[Gtk.Widget] = []
+        last_cat = ""
+        for cat, icon, title, desc in self.FEATURES:
+            if cat != last_cat:
+                cat_lbl = Gtk.Label(label=cat.upper(), xalign=0)
+                cat_lbl.get_style_context().add_class("feature-cat")
+                cat_lbl.set_margin_top(10)
+                list_box.pack_start(cat_lbl, False, False, 0)
+                cat_headers.append(cat_lbl)
+                last_cat = cat
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.get_style_context().add_class("feature-row")
+            img = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DND)
+            img.set_valign(Gtk.Align.START)
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            title_lbl = Gtk.Label(label=title, xalign=0)
+            title_lbl.get_style_context().add_class("feature-title")
+            desc_lbl = Gtk.Label(label=desc, xalign=0)
+            desc_lbl.get_style_context().add_class("feature-desc")
+            desc_lbl.set_line_wrap(True)
+            desc_lbl.set_max_width_chars(70)
+            text.pack_start(title_lbl, False, False, 0)
+            text.pack_start(desc_lbl, False, False, 0)
+            row.pack_start(img, False, False, 0)
+            row.pack_start(text, True, True, 0)
+            list_box.pack_start(row, False, False, 0)
+            feature_rows.append((row, f"{cat} {title} {desc}".lower()))
+
+        def on_search(entry: Gtk.SearchEntry) -> None:
+            query = entry.get_text().strip().lower()
+            for header in cat_headers:
+                header.set_visible(not query)
+            for widget, haystack in feature_rows:
+                widget.set_visible(not query or query in haystack)
+
+        search.connect("search-changed", on_search)
+        dialog.show_all()
+        self._run_modal_dialog(dialog)
+
+    # ---------- Shortcuts ----------
+
+    SHORTCUTS: List[Tuple[str, str, str]] = [
+        ("Ctrl+F", "Focus live search", "edit-find-symbolic"),
+        ("Ctrl+T", "Cycle White / Dark / Auto theme", "weather-clear-symbolic"),
+        ("Ctrl+I", "Toggle Port Inspector", "edit-find-symbolic"),
+        ("Ctrl+A", "Select all visible rows", "edit-select-all-symbolic"),
+        ("Space", "Toggle highlighted checkboxes", "object-select-symbolic"),
+        ("Delete", "Open kill confirmation", "process-stop-symbolic"),
+        ("F5 / Ctrl+R", "Refresh immediately", "view-refresh-symbolic"),
+        ("F6", "Cycle Ports / Apps / All views", "network-server-symbolic"),
+        ("Ctrl+P", "Pause / resume auto-refresh", "media-playback-pause-symbolic"),
+        ("Ctrl+B", "Open selected port in browser", "web-browser-symbolic"),
+        ("Ctrl+K", "Kill port by number", "process-stop-symbolic"),
+        ("Ctrl+,", "Open Settings", "preferences-system-symbolic"),
+        ("F1", "Open Feature Explorer", "help-about-symbolic"),
+        ("Esc", "Clear search", "edit-clear-symbolic"),
+        ("Enter", "Kill row / toggle checkbox", "go-next-symbolic"),
+    ]
+
+    def open_shortcuts_dialog(self) -> None:
+        dialog = Gtk.Dialog(title="Keyboard Shortcuts", transient_for=self, modal=True)
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.set_default_size(520, 560)
+        area = dialog.get_content_area()
+        grid = Gtk.Grid()
+        grid.set_row_spacing(6)
+        grid.set_column_spacing(14)
+        grid.set_border_width(14)
+        for idx, (keys, action, icon) in enumerate(self.SHORTCUTS):
+            img = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+            key_lbl = Gtk.Label(xalign=0)
+            key_lbl.set_markup(f"<b>{GLib.markup_escape_text(keys)}</b>")
+            key_lbl.get_style_context().add_class("mono")
+            act_lbl = Gtk.Label(label=action, xalign=0)
+            act_lbl.set_hexpand(True)
+            grid.attach(img, 0, idx, 1, 1)
+            grid.attach(key_lbl, 1, idx, 1, 1)
+            grid.attach(act_lbl, 2, idx, 1, 1)
+        area.add(grid)
+        dialog.show_all()
+        self._run_modal_dialog(dialog)
+
+    # ---------- About ----------
+
+    def open_about_dialog(self) -> None:
+        about = Gtk.AboutDialog()
+        about.set_transient_for(self)
+        about.set_modal(True)
+        about.set_program_name("Linux Port Killer")
+        about.set_version(APP_VERSION)
+        about.set_comments("Fast GTK 3 port manager and safe process killer for Linux.")
+        about.set_website("https://github.com/Ahmedbakr78/port-killer")
+        about.set_website_label("Project on GitHub")
+        about.set_license_type(Gtk.License.AGPL_3_0)
+        about.set_authors(["Ahmed Bakr"])
+        about.set_logo_icon_name("io.github.ahmedbakr78.PortKiller")
+        about.run()
+        about.destroy()
+
+    # ---------- Kill port by number ----------
+
+    def open_kill_port_dialog(self) -> None:
+        dialog = Gtk.Dialog(title="Kill Port by Number", transient_for=self, modal=True)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        kill_btn = dialog.add_button("Find & Kill...", Gtk.ResponseType.ACCEPT)
+        kill_btn.get_style_context().add_class("destructive-action")
+        area = dialog.get_content_area()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_border_width(14)
+        lbl = Gtk.Label(label="Enter a listening port number (1-65535):", xalign=0)
+        spin = Gtk.SpinButton.new_with_range(1, 65535, 1)
+        spin.set_value(8080)
+        spin.set_activates_default(True)
+        box.pack_start(lbl, False, False, 0)
+        box.pack_start(spin, False, False, 0)
+        area.add(box)
+        dialog.set_default_response(Gtk.ResponseType.ACCEPT)
+        dialog.show_all()
+        self.dialog_open = True
+        try:
+            response = dialog.run()
+            port = int(spin.get_value())
+        finally:
+            self.dialog_open = False
+            dialog.destroy()
+        if response != Gtk.ResponseType.ACCEPT:
+            return
+        matches = [r for r in self.rows_by_key.values() if port in (r.ports or (r.port,))]
+        if matches:
+            self.confirm_and_kill_selected(override_rows=matches)
+        else:
+            self.status_label.set_text(f"No visible process is listening on port {port}")
+
+    # ---------- Query builder ----------
+
+    QUERY_BUILDER_FIELDS: List[Tuple[str, str, str]] = [
+        ("port", "Port", "number"),
+        ("pid", "PID", "number"),
+        ("cpu", "CPU %", "number"),
+        ("mem", "Memory (KB)", "number"),
+        ("user", "User", "text"),
+        ("proto", "Protocol", "text"),
+        ("state", "Socket state", "text"),
+        ("svc", "Service", "text"),
+        ("addr", "Address", "text"),
+        ("cmd", "Command / name", "text"),
+    ]
+
+    def open_query_builder_dialog(self) -> None:
+        dialog = Gtk.Dialog(title="Query Builder", transient_for=self, modal=True)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        apply_btn = dialog.add_button("Apply to Search", Gtk.ResponseType.ACCEPT)
+        apply_btn.get_style_context().add_class("suggested-action")
+        dialog.set_default_response(Gtk.ResponseType.ACCEPT)
+        area = dialog.get_content_area()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_border_width(14)
+        area.add(box)
+
+        hint = Gtk.Label(
+            label="Compose a filter token, then apply it to the live search box.", xalign=0
+        )
+        hint.get_style_context().add_class("feature-desc")
+        box.pack_start(hint, False, False, 0)
+
+        grid = Gtk.Grid()
+        grid.set_row_spacing(8)
+        grid.set_column_spacing(10)
+        field_combo = Gtk.ComboBoxText()
+        for fid, label, _kind in self.QUERY_BUILDER_FIELDS:
+            field_combo.append(fid, label)
+        field_combo.set_active_id("port")
+        op_combo = Gtk.ComboBoxText()
+        value_entry = Gtk.Entry()
+        value_entry.set_placeholder_text("Value, e.g. 8080, 3000-4000, node")
+        preview = Gtk.Label(xalign=0)
+        preview.get_style_context().add_class("mono")
+        preview.set_selectable(True)
+
+        grid.attach(Gtk.Label(label="Field", xalign=0), 0, 0, 1, 1)
+        grid.attach(field_combo, 1, 0, 1, 1)
+        grid.attach(Gtk.Label(label="Match", xalign=0), 0, 1, 1, 1)
+        grid.attach(op_combo, 1, 1, 1, 1)
+        grid.attach(Gtk.Label(label="Value", xalign=0), 0, 2, 1, 1)
+        grid.attach(value_entry, 1, 2, 1, 1)
+        box.pack_start(grid, False, False, 0)
+        box.pack_start(preview, False, False, 0)
+
+        state = {"query": ""}
+
+        def field_kind() -> str:
+            fid = field_combo.get_active_id() or "port"
+            return next(
+                (kind for f, _label, kind in self.QUERY_BUILDER_FIELDS if f == fid), "text"
+            )
+
+        def refresh_ops() -> None:
+            current = op_combo.get_active_id()
+            op_combo.remove_all()
+            if field_kind() == "number":
+                for op, label in (
+                    ("eq", "equals"), ("gt", "greater than"), ("lt", "less than"),
+                    ("ge", "at least"), ("le", "at most"),
+                ):
+                    op_combo.append(op, label)
+            else:
+                for op, label in (("contains", "contains"), ("eq", "equals")):
+                    op_combo.append(op, label)
+            if current and not op_combo.set_active_id(current):
+                op_combo.set_active(0)
+            elif op_combo.get_active_id() is None:
+                op_combo.set_active(0)
+
+        def compose(*_args: object) -> None:
+            fid = field_combo.get_active_id() or "port"
+            value = value_entry.get_text().strip()
+            op = op_combo.get_active_id() or "contains"
+            token = ""
+            if value:
+                if field_kind() == "number" and op in ("gt", "lt", "ge", "le"):
+                    symbol = {"gt": ">", "lt": "<", "ge": ">=", "le": "<="}[op]
+                    token = f"{fid}:{symbol}{value}"
+                else:
+                    token = f"{fid}:{value}"
+            state["query"] = token
+            preview.set_text(f"Query token: {token}" if token else "Query token: (type a value)")
+            dialog.set_response_sensitive(Gtk.ResponseType.ACCEPT, bool(token))
+
+        field_combo.connect("changed", lambda *_: (refresh_ops(), compose()))
+        op_combo.connect("changed", compose)
+        value_entry.connect("changed", compose)
+        refresh_ops()
+        compose()
+
+        dialog.show_all()
+        response = self._run_modal_dialog(dialog)
+        if response == Gtk.ResponseType.ACCEPT and state["query"]:
+            current = self.search_entry.get_text().strip()
+            self.search_entry.set_text((current + " " + state["query"]).strip())
+            self.search_entry.grab_focus()
+
+    # ---------- Kill history ----------
+
+    def open_history_dialog(self) -> None:
+        dialog = Gtk.Dialog(title="Kill History (this session)", transient_for=self, modal=True)
+        dialog.add_button("Clear", Gtk.ResponseType.REJECT)
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.set_default_size(560, 420)
+        area = dialog.get_content_area()
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.set_border_width(10)
+        scroll.add(box)
+        area.pack_start(scroll, True, True, 0)
+        if not self.history:
+            empty = Gtk.Label(label="Nothing has been killed in this session yet.")
+            empty.get_style_context().add_class("dim-label")
+            empty.set_margin_top(20)
+            box.pack_start(empty, False, False, 0)
+        for entry in reversed(self.history):
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            row.get_style_context().add_class("history-row")
+            img = Gtk.Image.new_from_icon_name("process-stop-symbolic", Gtk.IconSize.BUTTON)
+            lbl = Gtk.Label(xalign=0)
+            pids = ", ".join(str(p) for p in entry.get("pids", []))  # type: ignore[union-attr]
+            lbl.set_text(
+                f"{entry.get('time', '')}  -  {entry.get('signal', '')}  -  "
+                f"{entry.get('names', '')}  (PID {pids})"
+            )
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            row.pack_start(img, False, False, 0)
+            row.pack_start(lbl, True, True, 0)
+            box.pack_start(row, False, False, 0)
+        dialog.show_all()
+        if self._run_modal_dialog(dialog) == Gtk.ResponseType.REJECT:
+            self.history.clear()
+            self.status_label.set_text("Kill history cleared")
+
+    # ---------- Browser & clipboard helpers ----------
+
+    def open_selected_in_browser(self) -> None:
+        rows = self._get_highlighted_rows() or self._get_selected_rows()
+        if not rows:
+            return
+        row = rows[0]
+        if not row.port:
+            self.status_label.set_text("No port to open in the browser")
+            return
+        url = browser_url(row.port, row.service)
+        try:
+            Gio.AppInfo.launch_default_for_uri(url, None)
+            self.status_label.set_text(f"Opened {url}")
+        except Exception as exc:  # noqa: BLE001 - report any launcher failure
+            self.status_label.set_text(f"Could not open {url}: {exc}")
+
+    def _copy_all_visible_json(self) -> None:
+        visible_keys = self._collect_visible_keys()
+        rows = [self.rows_by_key[k] for k in visible_keys if k in self.rows_by_key]
+        payload = json.dumps(rows_to_json_payload(rows), indent=2)
+        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(payload, -1)
+        self.status_label.set_text(f"Copied {len(rows)} visible row(s) as JSON")
+
+    def _copy_rows_tsv(self) -> None:
+        rows = self._get_selected_rows()
+        if not rows:
+            return
+        lines = ["\t".join(CSV_HEADER)]
+        lines.extend("\t".join(str(v) for v in row) for row in rows_to_csv_matrix(rows)[1:])
+        Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text("\n".join(lines), -1)
+        self.status_label.set_text(f"Copied {len(rows)} row(s) as TSV")
 
     def _make_text_column(
         self,
@@ -2770,32 +4233,64 @@ class PortKillerWindow(Gtk.Window):
 
     def _on_key_press(self, _widget: Gtk.Widget, event: Gdk.EventKey) -> bool:
         ctrl = bool(event.state & Gdk.ModifierType.CONTROL_MASK)
-        if ctrl and event.keyval in (Gdk.KEY_f, Gdk.KEY_F):
+        key = event.keyval
+        if ctrl and key in (Gdk.KEY_f, Gdk.KEY_F):
             self.search_entry.grab_focus()
             return True
-        if ctrl and event.keyval in (Gdk.KEY_t, Gdk.KEY_T):
+        if ctrl and key in (Gdk.KEY_t, Gdk.KEY_T):
             self._cycle_theme()
             return True
-        if ctrl and event.keyval in (Gdk.KEY_i, Gdk.KEY_I):
+        if ctrl and key in (Gdk.KEY_i, Gdk.KEY_I):
             self.insp_toggle_btn.set_active(not self.show_inspector)
             return True
-        if ctrl and event.keyval in (Gdk.KEY_a, Gdk.KEY_A) and not self.search_entry.has_focus():
+        if ctrl and key in (Gdk.KEY_a, Gdk.KEY_A) and not self.search_entry.has_focus():
             self.set_all_visible_checked(True)
             return True
-        if event.keyval == Gdk.KEY_F5 or (ctrl and event.keyval in (Gdk.KEY_r, Gdk.KEY_R)):
+        if ctrl and key in (Gdk.KEY_comma, Gdk.KEY_less):
+            self.open_settings_dialog()
+            return True
+        if ctrl and key in (Gdk.KEY_p, Gdk.KEY_P):
+            self._toggle_auto_refresh()
+            return True
+        if ctrl and key in (Gdk.KEY_b, Gdk.KEY_B):
+            self.open_selected_in_browser()
+            return True
+        if ctrl and key in (Gdk.KEY_k, Gdk.KEY_K):
+            self.open_kill_port_dialog()
+            return True
+        if key == Gdk.KEY_F1:
+            self.open_features_dialog()
+            return True
+        if key == Gdk.KEY_F6:
+            self._cycle_view()
+            return True
+        if key == Gdk.KEY_F5 or (ctrl and key in (Gdk.KEY_r, Gdk.KEY_R)):
             self.refresh_tasks()
             return True
-        if event.keyval == Gdk.KEY_space and self.tree.has_focus():
+        if key == Gdk.KEY_space and self.tree.has_focus():
             self._toggle_highlighted_checkboxes()
             return True
-        if event.keyval == Gdk.KEY_Delete and self.tree.has_focus():
+        if key == Gdk.KEY_Delete and self.tree.has_focus():
             if self.kill_btn.get_sensitive():
                 self.confirm_and_kill_selected()
             return True
-        if event.keyval == Gdk.KEY_Escape and self.search_entry.get_text():
+        if key == Gdk.KEY_Escape and self.search_entry.get_text():
             self.search_entry.set_text("")
             return True
         return False
+
+    def _toggle_auto_refresh(self) -> None:
+        if self.refresh_sec > 0:
+            self._restore_refresh_sec = self.refresh_sec
+            target = 0
+        else:
+            target = self._restore_refresh_sec or 3
+        self.speed_combo.set_active_id(str(target))
+
+    def _cycle_view(self) -> None:
+        order = (self.btn_ports, self.btn_apps, self.btn_all)
+        current = {"ports": 0, "apps": 1, "all": 2}.get(self.view_mode, 0)
+        order[(current + 1) % len(order)].set_active(True)
 
     def _on_mode_toggled(self, btn: Gtk.RadioButton) -> None:
         if not btn.get_active():
@@ -2818,6 +4313,8 @@ class PortKillerWindow(Gtk.Window):
         if aid is None:
             return
         self.refresh_sec = int(aid)
+        if self.refresh_sec > 0:
+            self._restore_refresh_sec = self.refresh_sec
         self._persist_settings()
         self._restart_timer()
 
@@ -2831,8 +4328,15 @@ class PortKillerWindow(Gtk.Window):
     def _on_auto_refresh_tick(self) -> bool:
         if self._closing:
             return False
-        if not self.dialog_open:
-            self.refresh_tasks()
+        if self.dialog_open:
+            return True
+        if self.throttle_unfocused and self.get_window() is not None and not self.has_toplevel_focus():
+            self._skip_ticks += 1
+            if self._skip_ticks % 3 != 0:
+                return True
+        else:
+            self._skip_ticks = 0
+        self.refresh_tasks()
         return True
 
     def _on_quick_filter_toggled(self, btn: Gtk.RadioButton, qkey: str) -> None:
@@ -2927,7 +4431,10 @@ class PortKillerWindow(Gtk.Window):
         self._update_action_state()
 
     def _on_row_toggled(self, _renderer: Gtk.CellRendererToggle, sort_path_str: str) -> None:
-        sort_iter = self.sort_model.get_iter_from_string(sort_path_str)
+        try:
+            sort_iter = self.sort_model.get_iter_from_string(sort_path_str)
+        except (ValueError, TypeError):
+            return
         if sort_iter is None:
             return
         key = self.sort_model.get_value(sort_iter, self.COL_KEY)
@@ -2998,19 +4505,48 @@ class PortKillerWindow(Gtk.Window):
             return
         menu = Gtk.Menu()
 
-        def add_item(label: str, cb: object) -> None:
-            item = Gtk.MenuItem(label=label)
+        def add_item(label: str, cb: object, icon: str = "") -> Gtk.MenuItem:
+            item = Gtk.MenuItem()
+            if icon:
+                hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                hbox.pack_start(
+                    Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU), False, False, 0
+                )
+                hbox.pack_start(Gtk.Label(label=label), False, False, 0)
+                item.add(hbox)
+            else:
+                item.set_label(label)
             item.connect("activate", lambda *_: cb())
             menu.append(item)
+            return item
 
         count_suffix = f" ({len(targets)})" if len(targets) > 1 else ""
-        add_item(f"Kill Selected{count_suffix}...", lambda: self.confirm_and_kill_selected(tree_kill=False))
-        add_item(f"Kill Process Tree{count_suffix}...", lambda: self.confirm_and_kill_selected(tree_kill=True))
+        add_item(
+            f"Kill Selected{count_suffix}...",
+            lambda: self.confirm_and_kill_selected(tree_kill=False),
+            "process-stop-symbolic",
+        )
+        add_item(
+            f"Kill Process Tree{count_suffix}...",
+            lambda: self.confirm_and_kill_selected(tree_kill=True),
+            "edit-delete-symbolic",
+        )
 
         all_paused = all(r.state == "T" for r in targets)
-        add_item("Resume (SIGCONT)" if all_paused else "Pause (SIGSTOP)", self.toggle_pause_selected)
+        add_item(
+            "Resume (SIGCONT)" if all_paused else "Pause (SIGSTOP)",
+            self.toggle_pause_selected,
+            "media-playback-start-symbolic" if all_paused else "media-playback-pause-symbolic",
+        )
 
-        nice_item = Gtk.MenuItem(label="Set Priority (Renice)")
+        nice_item = Gtk.MenuItem()
+        nice_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        nice_box.pack_start(
+            Gtk.Image.new_from_icon_name("utilities-system-monitor-symbolic", Gtk.IconSize.MENU),
+            False, False, 0,
+        )
+        nice_box.pack_start(Gtk.Label(label="Set Priority (Renice)"), False, False, 0)
+        nice_item.add(nice_box)
         nice_sub = Gtk.Menu()
         for val, lbl in ((-5, "High (-5)"), (0, "Normal (0)"), (10, "Low (+10)"), (19, "Idle (+19)")):
             sub_item = Gtk.MenuItem(label=lbl)
@@ -3020,14 +4556,17 @@ class PortKillerWindow(Gtk.Window):
         menu.append(nice_item)
 
         menu.append(Gtk.SeparatorMenuItem())
-        add_item("Test Connection", self.test_connection_selected)
-        add_item("Inspect Details", lambda: self.insp_toggle_btn.set_active(True))
-        add_item("Copy Port", lambda: self._copy_focused_field("port"))
-        add_item("Copy Endpoint", self._copy_endpoint_selected)
-        add_item("Copy PID", lambda: self._copy_focused_field("pid"))
-        add_item("Copy Command", lambda: self._copy_focused_field("cmd"))
-        add_item("Copy as JSON", self._copy_json_selected)
-        add_item("Open Executable Folder", self._open_focused_folder)
+        add_item("Test Connection", self.test_connection_selected, "network-transmit-receive-symbolic")
+        add_item("Open in Browser", self.open_selected_in_browser, "web-browser-symbolic")
+        add_item("Inspect Details", lambda: self.insp_toggle_btn.set_active(True), "edit-find-symbolic")
+        menu.append(Gtk.SeparatorMenuItem())
+        add_item("Copy Port", lambda: self._copy_focused_field("port"), "edit-copy-symbolic")
+        add_item("Copy Endpoint", self._copy_endpoint_selected, "edit-copy-symbolic")
+        add_item("Copy PID", lambda: self._copy_focused_field("pid"), "edit-copy-symbolic")
+        add_item("Copy Command", lambda: self._copy_focused_field("cmd"), "edit-copy-symbolic")
+        add_item("Copy Selected Rows (TSV)", self._copy_rows_tsv, "edit-copy-symbolic")
+        add_item("Copy as JSON", self._copy_json_selected, "edit-copy-symbolic")
+        add_item("Open Executable Folder", self._open_focused_folder, "folder-open-symbolic")
 
         menu.show_all()
         menu.popup_at_pointer(event)
@@ -3074,12 +4613,15 @@ class PortKillerWindow(Gtk.Window):
         if target is None:
             self.inspector_title.set_text("Port Inspector: Select a row to inspect details")
             self.inspector_meta.set_text("")
-            for b in (self.test_port_btn, self.copy_port_btn, self.copy_pid_btn, self.copy_cmd_btn, self.open_dir_btn):
+            for b in self.inspector_buttons:
                 b.set_sensitive(False)
             return
 
-        for b in (self.test_port_btn, self.copy_port_btn, self.copy_pid_btn, self.copy_cmd_btn, self.open_dir_btn):
+        for b in self.inspector_buttons:
             b.set_sensitive(True)
+        self.web_port_btn.set_sensitive(
+            bool(target.port) and any(p.startswith("tcp") for p in target.protos)
+        )
         if target.port:
             self.inspector_title.set_text(f"{target.name}  (Port {target.port_text})")
         else:
@@ -3185,7 +4727,12 @@ class PortKillerWindow(Gtk.Window):
 
         self._updating_header_cb = True
         try:
-            self.select_all_cb.set_active(self._are_all_visible_checked())
+            visible_count = self.filter_model.iter_n_children(None)
+            if visible_count == 0 or len(self.checked_keys) < visible_count:
+                all_checked = False
+            else:
+                all_checked = self._are_all_visible_checked()
+            self.select_all_cb.set_active(all_checked)
         finally:
             self._updating_header_cb = False
 
@@ -3232,7 +4779,7 @@ class PortKillerWindow(Gtk.Window):
             )
 
     def _update_subtitle(self) -> None:
-        visible_count = len(self._collect_visible_keys())
+        visible_count = self.filter_model.iter_n_children(None)
         total_count = len(self.rows_by_key)
         noun = {"ports": "ports", "apps": "apps", "all": "sockets"}[self.view_mode]
         listening = sum(1 for s in self.last_sockets if s.is_listening)
@@ -3248,7 +4795,7 @@ class PortKillerWindow(Gtk.Window):
         badges: List[str] = []
         if r.subtitle:
             badges.append(f"<span size='small' alpha='65%'>({GLib.markup_escape_text(r.subtitle)})</span>")
-        if r.key in self.new_keys:
+        if self.highlight_new and r.key in self.new_keys:
             badges.append("<span size='small' foreground='#3fb950'>[new]</span>")
         if r.state == "T":
             badges.append("<span size='small' foreground='#38bdf8'>[Paused]</span>")
@@ -3286,12 +4833,9 @@ class PortKillerWindow(Gtk.Window):
         ]
 
     def _update_store_row(self, treeiter: Gtk.TreeIter, r: PortRow) -> None:
-        vals = self._format_row_tuple(r)
-        args: List[object] = []
-        for idx, val in enumerate(vals):
-            args.append(idx)
-            args.append(val)
-        self.store.set(treeiter, *args)
+        for idx, val in enumerate(self._format_row_tuple(r)):
+            if self.store.get_value(treeiter, idx) != val:
+                self.store.set_value(treeiter, idx, val)
 
     def _update_telemetry_ui(self, tel: SystemTelemetry) -> None:
         self.sparkline.push(tel.cpu_percent)
@@ -3343,8 +4887,18 @@ class PortKillerWindow(Gtk.Window):
         self.checked_keys = {k for k in self.checked_keys if k in self.rows_by_key}
 
         self._sync_flat_store(rows)
-        self.filter_model.refilter()
+        query_active = bool(self.search_entry.get_text().strip()) or self.quick_filter != "all"
+        if query_active:
+            self.filter_model.refilter()
         self._update_subtitle()
+
+        if self.new_keys and self.notify_new:
+            names = sorted({self.rows_by_key[k].name for k in self.new_keys if k in self.rows_by_key})
+            self._notify(
+                "New listening port",
+                ", ".join(names[:4]) or f"{len(self.new_keys)} new entry(ies)",
+                enabled=True,
+            )
 
         if highlighted_keys:
             sel = self.tree.get_selection()
@@ -3380,8 +4934,9 @@ class PortKillerWindow(Gtk.Window):
             names += f" (+{len(targets) - 3} more)"
         return names
 
-    def _notify(self, summary: str, body: str) -> None:
-        if not self.notify_kill or not HAS_NOTIFY:
+    def _notify(self, summary: str, body: str, enabled: Optional[bool] = None) -> None:
+        allowed = self.notify_kill if enabled is None else enabled
+        if not allowed or not HAS_NOTIFY:
             return
         try:
             n = Notify.Notification.new(summary, body, "network-server")
@@ -3531,10 +5086,18 @@ class PortKillerWindow(Gtk.Window):
             names = self._format_target_names(targets)
             self.status_label.set_text(f"Sent {sig_name} to {names}")
             self._notify("Port Killer", f"Sent {sig_name} to {names}")
+            self.history.append({
+                "time": time.strftime("%H:%M:%S"),
+                "signal": sig_name,
+                "names": names,
+                "pids": list(dict.fromkeys(sent_pids)),
+            })
+            if len(self.history) > 200:
+                del self.history[:-200]
 
         GLib.timeout_add(250, lambda: (self.refresh_tasks(), False)[1])
 
-        if sig == signal.SIGTERM and all_target_pids and not errors:
+        if sig == signal.SIGTERM and all_target_pids and not errors and self.survivor_check:
             GLib.timeout_add(
                 1300,
                 lambda: (self._check_survivors(targets, all_target_pids), False)[1],
@@ -3601,6 +5164,9 @@ class PortKillerWindow(Gtk.Window):
         elif fmt == "md":
             with open(target_path, "w", encoding="utf-8") as fh:
                 fh.write(rows_to_markdown(rows))
+        elif fmt == "html":
+            with open(target_path, "w", encoding="utf-8") as fh:
+                fh.write(rows_to_html(rows))
         else:
             with open(target_path, "w", newline="", encoding="utf-8") as fh:
                 writer = csv.writer(fh)

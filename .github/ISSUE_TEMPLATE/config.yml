@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://ahmedbakr78.github.io/port-killer/
+    about: Usage, features, design, safety, packaging and release guides
+  - name: Security report
+    url: https://github.com/Ahmedbakr78/port-killer/security/policy
+    about: Please report vulnerabilities privately, not in a public issue

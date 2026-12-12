@@ -35,7 +35,7 @@ desktop/icon caches when the tools are available.
 
 ```bash
 ./packaging/build-deb.sh
-sudo apt install ./dist/linux-port-killer_1.1.0_all.deb
+sudo apt install ./dist/linux-port-killer_1.2.0_all.deb
 ```
 
 Layout:
@@ -54,7 +54,7 @@ Layout:
 
 ```bash
 ./packaging/build-appimage.sh
-./dist/Linux_Port_Killer-1.1.0-x86_64.AppImage
+./dist/Linux_Port_Killer-1.2.0-x86_64.AppImage
 ```
 
 The `AppDir` contains `AppRun`, the launcher, metadata, and multi-size icons.

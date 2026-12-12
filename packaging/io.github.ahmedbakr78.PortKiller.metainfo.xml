@@ -18,7 +18,8 @@
       <li>Ports (grouped endpoints), Apps (grouped by process), and All Sockets views</li>
       <li>White (Light) Mode, Obsidian Dark Mode, and System theme switching</li>
       <li>Checkbox multi-selector with live search, TCP/UDP/IPv6/Established quick filters</li>
-      <li>Kill by port, Kill Process Tree, Pause/Resume, Renice, Inspector, and CSV/JSON export</li>
+      <li>Kill by port, Kill Process Tree, Pause/Resume, Renice, Inspector, and CSV/JSON/Markdown/HTML export</li>
+      <li>Settings hub, Feature Explorer, column chooser, kill history, and responsive compact layout</li>
       <li>Critical desktop session, ancestor, and SSH port warnings with 1.3s Force Kill recovery</li>
     </ul>
   </description>
@@ -26,6 +27,11 @@
   <url type="homepage">https://ahmedbakr78.github.io/port-killer/</url>
   <url type="vcs-browser">https://github.com/Ahmedbakr78/port-killer</url>
   <releases>
+    <release version="1.2.0" date="2026-12-12">
+      <description>
+        <p>Design and control release: fully reworked White and Dark stylesheets, invisible scrollbars, silent animation-free refreshes, a responsive layout down to 340px, a Settings hub, a searchable Feature Explorer, a column chooser, kill history, kill-by-port, browser opening, HTML export, extra clipboard formats, icon-rich menus, and faster diff-based table updates.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-10">
       <description>
         <p>Power release: advanced query syntax (port ranges, comparators, field filters), headless CLI modes (--list, --json, --kill-port), TCP connection testing, new-port badges, Kill All Visible, Markdown export, Mine quick filter, peer endpoint details, and shared pure-logic test coverage.</p>

@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use Linux Port Killer in your research or tooling, please cite it as below."
+title: "Linux Port Killer"
+abstract: "Fast, zero-dependency GTK 3 port manager and safe process killer for Linux."
+authors:
+  - family-names: "Bakr"
+    given-names: "Ahmed"
+type: software
+license: AGPL-3.0-only
+repository-code: "https://github.com/Ahmedbakr78/port-killer"
+url: "https://ahmedbakr78.github.io/port-killer/"
+version: 1.2.0
+date-released: 2026-12-12
+keywords:
+  - linux
+  - port-manager
+  - process-killer
+  - gtk3
+  - python
+  - bash
+  - networking
+  - procfs

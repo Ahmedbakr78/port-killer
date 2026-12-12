@@ -4,6 +4,36 @@ All notable changes to Linux Port Killer are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-12
+
+### Added
+
+- Settings hub (`Ctrl+,`) with Appearance, Refresh & Scan, Panels & Columns, and Behavior pages; every control applies live and persists.
+- Searchable Feature Explorer (`F1`) cataloging every capability, plus a Keyboard Shortcuts dialog.
+- Kill Port by Number dialog (`Ctrl+K`) and a session Kill History dialog.
+- Visual Query Builder dialog that composes search tokens from a field, operator, and value.
+- Open in Browser action (`Ctrl+B`) for TCP ports, using an http/https localhost URL.
+- HTML report export alongside CSV, JSON, and Markdown; Copy Selected Rows as TSV; Copy All Visible as JSON.
+- CLI snapshot modes `--csv`, `--markdown`/`--md`, and `--html` printing to stdout without a display.
+- Symbolic icons across view modes, quick filters, telemetry, context menus, tools menu, and inspector actions.
+- New shortcuts: `F6` cycles views, `Ctrl+P` pauses/resumes refresh, `Ctrl+B` opens the browser, `Ctrl+K` kills by port.
+- Responsive compact layout that collapses header labels, telemetry items, and table columns down to a 340px-wide window.
+- Optional new-port desktop notifications and a toggle for `[new]` badges.
+- Column chooser, process-icon toggle, animation toggle, survivor-check toggle, and unfocused-window throttling.
+- Touch-friendly kinetic and overlay scrolling.
+- Website: light/dark theme toggle, fully responsive mobile navigation with backdrop, hidden scrollbars, and mobile polish.
+- About, Topics, and Releases sections on the website, with Open Graph, Twitter card, and JSON-LD metadata.
+- Long-form documentation: Feature Catalog, Design System, and Release History, plus six new architecture diagrams in the README.
+- Automated release workflow on version tags and citation metadata (`CITATION.cff`).
+
+### Changed
+
+- Reworked the White and Dark palettes across every widget: header bar, table, headers, popovers, menus, tooltips, entries, notebook tabs, switches, progress bars, and dialogs.
+- Scrollbars are now invisible in both themes while wheel, touch, keyboard, and touch scrolling keep working.
+- Interface animations are disabled by default for silent, flicker-free reloads.
+- Faster refresh loop: diff-based cell updates, O(1) subtitle counts, skipped refilters when no query is active, and `scandir`-based fd walking.
+- Version bumped to 1.2.0.
+
 ## [1.1.0] - 2026-12-10
 
 ### Added

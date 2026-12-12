@@ -27,12 +27,15 @@ port-killer.sh
     │   ├── PortScanner (process sampling, inode owners, CPU deltas, cache)
     │   ├── Row builders: build_port_rows, collect_descendant_pids
     │   ├── Query engine: parse_query_tokens, match_query, row_matches_filters
-    │   ├── Serializers: rows_to_json_payload, rows_to_csv_matrix, rows_to_markdown
+    │   ├── Serializers: rows_to_json_payload, rows_to_csv_matrix, rows_to_markdown,
+    │   │                  rows_to_html
     │   ├── Process control: send_signal_to_pids, is_pid_alive, probe_tcp_port
-    │   └── CLI entry: cli_main (--list / --json / --kill-port)
+    │   └── CLI entry: cli_main (--list / --json / --csv / --md / --html / --kill-port)
     └── GTK UI (requires gi)                <- marker: # ======== GTK UI ========
+        ├── LIGHT_CSS / DARK_CSS (full-widget themes, invisible scrollbars)
         ├── DesktopIndex, CpuSparkline
-        ├── PortKillerWindow (header, telemetry, toolbar, table, inspector, action bar)
+        ├── PortKillerWindow (header, telemetry, toolbar, table, inspector, action bar,
+        │                     settings hub, feature explorer, history, responsive layout)
         └── main()
 ```
 

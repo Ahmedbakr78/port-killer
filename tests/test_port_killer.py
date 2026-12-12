@@ -94,7 +94,7 @@ class ShellAndCliTests(unittest.TestCase):
 
         ver = subprocess.run([str(MAIN_SCRIPT), "--version"], capture_output=True, text=True)
         self.assertEqual(ver.returncode, 0, ver.stderr)
-        self.assertIn("1.1.0", ver.stdout)
+        self.assertIn("1.2.0", ver.stdout)
 
         inst = subprocess.run([str(INSTALL_SCRIPT), "--help"], capture_output=True, text=True)
         self.assertEqual(inst.returncode, 0, inst.stderr)
@@ -192,6 +192,27 @@ class ShellAndCliTests(unittest.TestCase):
                 capture_output=True, text=True,
             )
             self.assertEqual(resq.returncode, 0, resq.stderr)
+
+            rescsv = subprocess.run(
+                [str(MAIN_SCRIPT), "--csv", f"--port={port}"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(rescsv.returncode, 0, rescsv.stderr)
+            self.assertIn("Port,Protocol", rescsv.stdout)
+
+            resmd = subprocess.run(
+                [str(MAIN_SCRIPT), "--markdown", f"--port={port}"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(resmd.returncode, 0, resmd.stderr)
+            self.assertIn("| Port |", resmd.stdout)
+
+            reshtml = subprocess.run(
+                [str(MAIN_SCRIPT), "--html", f"--port={port}"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(reshtml.returncode, 0, reshtml.stderr)
+            self.assertIn("<!DOCTYPE html>", reshtml.stdout)
 
             refused = subprocess.run(
                 [str(MAIN_SCRIPT), f"--kill-port={port}"],
@@ -475,6 +496,19 @@ class PureLogicTests(unittest.TestCase):
         self.assertTrue(lines[0].startswith("| Port |"))
         self.assertEqual(len(lines), 4)
 
+        html_doc = self.mod["rows_to_html"](rows, "Test Snapshot")
+        self.assertIn("<!DOCTYPE html>", html_doc)
+        self.assertIn("<table>", html_doc)
+        self.assertIn("Test Snapshot", html_doc)
+        self.assertEqual(html_doc.count("<tr>"), len(rows) + 1)
+
+    def test_browser_url(self):
+        browser_url = self.mod["browser_url"]
+        self.assertEqual(browser_url(8080, "http-alt"), "http://localhost:8080/")
+        self.assertEqual(browser_url(443, "https"), "https://localhost:443/")
+        self.assertEqual(browser_url(8443, ""), "https://localhost:8443/")
+        self.assertEqual(browser_url(0), "")
+
     def _make_proc(self, pid: int, ppid: int):
         ProcessInfo = self.mod["ProcessInfo"]
         return ProcessInfo(
@@ -504,6 +538,8 @@ class PureLogicTests(unittest.TestCase):
                 self.assertEqual(loaded["view"], "apps")
                 self.assertEqual(loaded["refresh_sec"], 1)
                 self.assertEqual(loaded["inspector"], False)
+                self.assertEqual(loaded["animations"], False)
+                self.assertEqual(loaded["columns"], {})
             finally:
                 mod["CONFIG_DIR"], mod["SETTINGS_PATH"] = old_dir, old_path
 
